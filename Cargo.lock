@@ -354,9 +354,10 @@ dependencies = [
 [[package]]
 name = "game-server"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-server.git?rev=57d338546bcbd7046aafddc23f37612a33b7ca5f#57d338546bcbd7046aafddc23f37612a33b7ca5f"
+source = "git+https://github.com/moritzbrantner/game-server.git?rev=31950262a1763791d67f3817a5ea05cc661fd3de#31950262a1763791d67f3817a5ea05cc661fd3de"
 dependencies = [
  "ring",
+ "rustix",
  "tokio",
  "url",
  "wtransport",
