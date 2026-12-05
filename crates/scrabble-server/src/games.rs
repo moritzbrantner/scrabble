@@ -732,8 +732,7 @@ mod tests {
     #[tokio::test]
     async fn lifetime_retirement_fences_real_scrabble_sessions_and_cannot_be_recreated_by_retry() {
         use game_server::{
-            MatchHost, MatchHostWebTransportConfig, RejectMatchControlService, WELCOME_BYTES,
-            decode_welcome, serve_live_match_host_with_control_and_shutdown,
+            MatchHost, MatchHostServer, MatchHostWebTransportConfig, WELCOME_BYTES, decode_welcome,
         };
         use std::{collections::BTreeMap, time::Duration};
         use tokio::{sync::mpsc, task::JoinSet};
@@ -757,9 +756,9 @@ mod tests {
             let (shutdown, receiver) = mpsc::channel(1);
             let mut tasks = JoinSet::new();
             let serving = host.clone();
-            tasks.spawn(async move { serve_live_match_host_with_control_and_shutdown(serving, RejectMatchControlService,
-                MatchHostWebTransportConfig { port, certificate_pem: cert, private_key_pem: key,
-                    route_prefix: config.route_prefix, allowed_origins: None, drain_grace: Duration::ZERO }, receiver).await });
+            tasks.spawn(async move { MatchHostServer::new(serving,
+                MatchHostWebTransportConfig { port, bind_ip: None, certificate_pem: cert, private_key_pem: key,
+                    route_prefix: config.route_prefix, allowed_origins: None, drain_grace: Duration::ZERO }).shutdown(receiver).serve().await });
             while !host.is_serving() {
                 tokio::select! { result = tasks.join_next() => panic!("server exited before readiness: {result:?}"), _ = tokio::task::yield_now() => {} }
             }
@@ -792,10 +791,7 @@ mod tests {
 
     #[tokio::test]
     async fn inactive_games_retire_and_the_least_active_unconnected_game_is_evicted_at_capacity() {
-        use game_server::{
-            MatchHost, MatchHostWebTransportConfig, RejectMatchControlService,
-            serve_live_match_host_with_control_and_shutdown,
-        };
+        use game_server::{MatchHost, MatchHostServer, MatchHostWebTransportConfig};
         use std::{collections::BTreeMap, time::Duration};
         use tokio::{sync::mpsc, task::JoinSet};
         use wtransport::Identity;
@@ -818,9 +814,9 @@ mod tests {
             let (shutdown, receiver) = mpsc::channel(1);
             let mut tasks = JoinSet::new();
             let serving = host.clone();
-            tasks.spawn(async move { serve_live_match_host_with_control_and_shutdown(serving, RejectMatchControlService,
-                MatchHostWebTransportConfig { port, certificate_pem: cert, private_key_pem: key,
-                    route_prefix: config.route_prefix, allowed_origins: None, drain_grace: Duration::ZERO }, receiver).await });
+            tasks.spawn(async move { MatchHostServer::new(serving,
+                MatchHostWebTransportConfig { port, bind_ip: None, certificate_pem: cert, private_key_pem: key,
+                    route_prefix: config.route_prefix, allowed_origins: None, drain_grace: Duration::ZERO }).shutdown(receiver).serve().await });
             while !host.is_serving() {
                 tokio::select! { result = tasks.join_next() => panic!("server exited before readiness: {result:?}"), _ = tokio::task::yield_now() => {} }
             }

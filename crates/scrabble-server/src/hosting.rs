@@ -1,8 +1,7 @@
 use crate::{api, config::ServerConfig, factory::MatchFactory, games::Games};
 use game_server::{
-    MatchHostRecoveryConfig, MatchHostStatusConfig, MatchHostWebTransportConfig,
+    MatchHostRecoveryConfig, MatchHostServer, MatchHostStatusConfig, MatchHostWebTransportConfig,
     prepare_live_match_host_for_recovery,
-    serve_prepared_live_match_host_with_status_and_control_and_shutdown,
 };
 use std::{error::Error, sync::Arc};
 use tokio::{net::TcpListener, task::AbortHandle};
@@ -66,22 +65,24 @@ pub async fn serve(
         }
     });
     let _forwarder = Forwarder(forwarder.abort_handle());
-    let transport = serve_prepared_live_match_host_with_status_and_control_and_shutdown(
+    let transport = MatchHostServer::new(
         prepared,
-        crate::push::PushControl(push),
         MatchHostWebTransportConfig {
             port: config.port,
+            bind_ip: None,
             certificate_pem: config.certificate,
             private_key_pem: config.private_key,
             route_prefix: config.route_prefix,
             allowed_origins: config.allowed_origins,
             drain_grace: config.drain_grace,
         },
-        MatchHostStatusConfig {
-            port: config.status_port,
-        },
-        transport_receiver,
-    );
+    )
+    .control(crate::push::PushControl(push))
+    .status(MatchHostStatusConfig {
+        port: config.status_port,
+    })
+    .shutdown(transport_receiver)
+    .serve();
     tokio::pin!(transport);
     let accounts = config.accounts_url.map(|url| {
         Arc::new(crate::accounts::Accounts::new(
