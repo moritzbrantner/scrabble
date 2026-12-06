@@ -127,7 +127,9 @@ fn production_requires_private_persistent_initialization_and_explicit_tls() {
     let production = ServerConfig::from_values(&config).unwrap();
     let allowed = production.allowed_origins.unwrap();
     assert!(allowed.allows(Some("https://board.example")));
-    assert!(!allowed.allows(None));
+    // game-server#85: the allowlist gates only sessions that send an Origin; browsers always
+    // do, so other websites stay blocked, while origin-less native clients are admitted.
+    assert!(allowed.allows(None));
     assert!(!allowed.allows(Some("https://other.example")));
     assert!(production.guest_board_origins.is_empty());
     // Guest-only board origins (#206) join the WebTransport allowlist.

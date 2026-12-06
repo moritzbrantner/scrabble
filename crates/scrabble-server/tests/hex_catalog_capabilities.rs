@@ -1,9 +1,6 @@
 //! Retrospective #96 capability projection acceptance. Real configured factory,
 //! Games and HTTP API; no replacement profile resolver or invented Classic mode.
-use game_server::{
-    LiveMatchHost, MatchHost, MatchHostWebTransportConfig, RejectMatchControlService,
-    serve_live_match_host_with_control_and_shutdown,
-};
+use game_server::{LiveMatchHost, MatchHost, MatchHostServer, MatchHostWebTransportConfig};
 use scrabble_game::ruleset::{Premium, english_fixture};
 use scrabble_server::{
     api,
@@ -89,19 +86,20 @@ impl Api {
         let serving = host.clone();
         let prefix = config.route_prefix.clone();
         let transport = tokio::spawn(async move {
-            serve_live_match_host_with_control_and_shutdown(
+            MatchHostServer::new(
                 serving,
-                RejectMatchControlService,
                 MatchHostWebTransportConfig {
                     port: 0,
+                    bind_ip: None,
                     certificate_pem: certificate,
                     private_key_pem: key,
                     route_prefix: prefix,
                     allowed_origins: None,
                     drain_grace: std::time::Duration::ZERO,
                 },
-                receiver,
             )
+            .shutdown(receiver)
+            .serve()
             .await
             .unwrap();
         });

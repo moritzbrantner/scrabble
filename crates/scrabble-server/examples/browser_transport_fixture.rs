@@ -1,7 +1,7 @@
 //! Loopback browser compatibility fixture. Deliberately contains no Scrabble rules.
 use game_server::{
     BrowserRoutePrefix, ControlContext, ControlService, ControlServiceError, GameSimulation,
-    SimulationError, SimulationSnapshot, WebTransportConfig, serve_with_control_and_shutdown,
+    SimulationError, SimulationSnapshot, SingleMatchServer, WebTransportConfig,
 };
 use serde_json::json;
 use std::{error::Error, path::PathBuf, time::Duration};
@@ -122,9 +122,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await
             .map_err(std::io::Error::other)
     });
-    let result = serve_with_control_and_shutdown(
+    let result = SingleMatchServer::new(
         Fixture::default(),
-        Control,
         600,
         WebTransportConfig {
             port,
@@ -134,8 +133,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             recovery_path: None,
             drain_grace: Duration::from_millis(100),
         },
-        shutdown_receiver,
     )
+    .control(Control)
+    .shutdown(shutdown_receiver)
+    .serve()
     .await;
     signal.abort();
     let _ = signal.await;

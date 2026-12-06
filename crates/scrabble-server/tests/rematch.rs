@@ -1,9 +1,8 @@
 //! Acceptance for #33 (docs/specs/rematch.md): one-tap rematch at the real `Games`/HTTP boundary.
 //! Real HTTP API, real live runtime and real loopback WebTransport; no game-rule double.
 use game_server::{
-    LiveMatchHost, MatchHost, MatchHostWebTransportConfig, MatchId, RejectMatchControlService,
-    ReplayRecord, SnapshotReassembler, WELCOME_BYTES, Welcome, decode_welcome, encode_command,
-    serve_live_match_host_with_control_and_shutdown,
+    LiveMatchHost, MatchHost, MatchHostServer, MatchHostWebTransportConfig, MatchId, ReplayRecord,
+    SnapshotReassembler, WELCOME_BYTES, Welcome, decode_welcome, encode_command,
 };
 use scrabble_game::{
     identity::{PlayerId, ProtocolVersion, TurnId},
@@ -85,19 +84,20 @@ impl Stack {
         let serving = host.clone();
         let route_prefix = config.route_prefix.clone();
         let transport = tokio::spawn(async move {
-            let _ = serve_live_match_host_with_control_and_shutdown(
+            let _ = MatchHostServer::new(
                 serving,
-                RejectMatchControlService,
                 MatchHostWebTransportConfig {
                     port,
+                    bind_ip: None,
                     certificate_pem: cert,
                     private_key_pem: key,
                     route_prefix,
                     allowed_origins: None,
                     drain_grace,
                 },
-                receiver,
             )
+            .shutdown(receiver)
+            .serve()
             .await;
         });
         timeout(Duration::from_secs(10), async {
