@@ -24,18 +24,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             .with_server_certificate_hashes([certificate.hash()])
             .build(),
     )?;
-    for origin in [None, Some("https://wrong.example")] {
-        let mut options = ConnectOptions::builder(&args[2]);
-        if let Some(origin) = origin {
-            options = options.add_header("origin", origin);
-        }
-        let result = timeout(Duration::from_secs(5), client.connect(options.build())).await?;
-        if !matches!(
-            result,
-            Err(wtransport::error::ConnectingError::SessionRejected)
-        ) {
-            return Err("production transport did not reject undeclared browser origin".into());
-        }
+    // Only browsers send an Origin, so the allowlist gates those; game-server#85 admits
+    // origin-less native sessions, which could always claim any Origin anyway.
+    let options = ConnectOptions::builder(&args[2])
+        .add_header("origin", "https://wrong.example")
+        .build();
+    let result = timeout(Duration::from_secs(5), client.connect(options)).await?;
+    if !matches!(
+        result,
+        Err(wtransport::error::ConnectingError::SessionRejected)
+    ) {
+        return Err("production transport did not reject undeclared browser origin".into());
     }
     // The guest-only GitHub Pages demo origin (#206) is admitted like the board origin.
     let options = ConnectOptions::builder(&args[2])
