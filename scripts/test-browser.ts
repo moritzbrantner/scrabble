@@ -141,31 +141,51 @@ try {
       .object({ endpoint: z.string(), api: z.string() })
       .parse(await Bun.file("deploy/client.json").json());
     const production = { VITE_SCRABBLE_TEST_CERTIFICATE_HASH: "private-certificate-canary" };
-    await Promise.all([
-      buildClient("pages-build", "test", {
-        VITE_SCRABBLE_ENDPOINT: connection.endpoint,
-        VITE_SCRABBLE_API: connection.api,
-        VITE_SCRABBLE_TEST_CERTIFICATE_HASH: connection.certificateHash
-          .map((byte) => byte.toString(16).padStart(2, "0"))
-          .join(""),
-      }),
-      buildClient("pages-unconfigured", "production", {
-        ...production,
-        VITE_SCRABBLE_ENDPOINT: "",
-        VITE_SCRABBLE_API: "",
-      }),
+    // Sequential: Vite 8.4 refuses a second concurrent build of the same project.
+    const builds: [string, string, NodeJS.ProcessEnv][] = [
+      [
+        "pages-build",
+        "test",
+        {
+          VITE_SCRABBLE_ENDPOINT: connection.endpoint,
+          VITE_SCRABBLE_API: connection.api,
+          VITE_SCRABBLE_TEST_CERTIFICATE_HASH: connection.certificateHash
+            .map((byte) => byte.toString(16).padStart(2, "0"))
+            .join(""),
+        },
+      ],
+      [
+        "pages-unconfigured",
+        "production",
+        {
+          ...production,
+          VITE_SCRABBLE_ENDPOINT: "",
+          VITE_SCRABBLE_API: "",
+        },
+      ],
       // The moenarch.com bundle, built from the public client addresses (#206).
-      buildClient("pages-moenarch", "production", {
-        ...production,
-        VITE_SCRABBLE_ENDPOINT: hosted.endpoint,
-        VITE_SCRABBLE_API: hosted.api,
-      }),
-      buildClient("pages-invalid", "production", {
-        ...production,
-        VITE_SCRABBLE_ENDPOINT: "https://game.example/game",
-        VITE_SCRABBLE_API: "http://game.example/api",
-      }),
-    ]);
+      [
+        "pages-moenarch",
+        "production",
+        {
+          ...production,
+          VITE_SCRABBLE_ENDPOINT: hosted.endpoint,
+          VITE_SCRABBLE_API: hosted.api,
+        },
+      ],
+      [
+        "pages-invalid",
+        "production",
+        {
+          ...production,
+          VITE_SCRABBLE_ENDPOINT: "https://game.example/game",
+          VITE_SCRABBLE_API: "http://game.example/api",
+        },
+      ],
+    ];
+    for (const [directory, mode, environment] of builds) {
+      await buildClient(directory, mode, environment);
+    }
   }
   await playwright(review ? "playwright.review" : "playwright.pages");
 } finally {
