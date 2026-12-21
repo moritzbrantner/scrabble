@@ -8,10 +8,18 @@ import { publicSnapshot } from "./public-state";
 import { SharedBoard } from "./SharedBoard";
 
 test("unconfigured entry point explicitly reports unavailable service", () => {
-  const endpoint = process.env.VITE_SCRABBLE_ENDPOINT;
-  const api = process.env.VITE_SCRABBLE_API;
-  delete process.env.VITE_SCRABBLE_ENDPOINT;
-  delete process.env.VITE_SCRABBLE_API;
+  // Bun 1.5 exposes Vite-style DEV/MODE flags on import.meta.env in tests; the
+  // unconfigured production entry point needs neither of them nor the addresses.
+  const env = import.meta.env as Record<string, unknown>;
+  const keys = ["DEV", "MODE", "VITE_SCRABBLE_ENDPOINT", "VITE_SCRABBLE_API"];
+  const saved = new Map(keys.filter((key) => key in env).map((key) => [key, env[key]]));
+  for (const key of keys) {
+    delete env[key];
+    // Bun 1.5 restores its built-in flags after delete; they still accept assignment.
+    if (key in env) {
+      env[key] = undefined;
+    }
+  }
   try {
     const html = renderToStaticMarkup(<App />);
     expect(html).toContain("Scrabble</h1>");
@@ -19,11 +27,8 @@ test("unconfigured entry point explicitly reports unavailable service", () => {
     expect(html).toContain("The game service is unavailable.");
     expect(html).not.toContain("<td ");
   } finally {
-    if (endpoint !== undefined) {
-      process.env.VITE_SCRABBLE_ENDPOINT = endpoint;
-    }
-    if (api !== undefined) {
-      process.env.VITE_SCRABBLE_API = api;
+    for (const [key, value] of saved) {
+      env[key] = value;
     }
   }
 });
