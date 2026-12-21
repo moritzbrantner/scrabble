@@ -4,7 +4,7 @@ import { useCopy } from "./preferences";
 export function NewGameLink() {
   const { t } = useCopy();
   const location = new URL(window.location.href);
-  for (const key of ["match", "view", "share", "launch", "session", "fixture"]) {
+  for (const key of ["match", "view", "share", "layout", "launch", "session", "fixture"]) {
     location.searchParams.delete(key);
   }
   location.hash = "";

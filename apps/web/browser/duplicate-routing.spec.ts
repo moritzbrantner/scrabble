@@ -14,6 +14,7 @@ for (const key of [
   "api",
   "certificate",
   "share",
+  "layout",
   "launch",
   "session",
   "fixture",

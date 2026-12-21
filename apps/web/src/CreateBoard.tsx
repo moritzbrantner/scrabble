@@ -227,6 +227,8 @@ export function CreateBoard({
       });
       if (!controller.signal.aborted) {
         const location = new URL(window.location.href);
+        // The created game owns its layout now; the pending shared selection is done (#240).
+        location.searchParams.delete("layout");
         location.searchParams.set("match", join.matchId);
         window.history.replaceState(null, "", location);
         setState({ kind: "created", join });

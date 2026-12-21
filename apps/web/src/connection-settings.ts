@@ -59,6 +59,7 @@ export function hasDuplicateRoutingParameter(params: URLSearchParams): boolean {
     "api",
     "certificate",
     "share",
+    "layout",
     "launch",
     "session",
     "fixture",
