@@ -71,6 +71,10 @@ fake account service that implements the verification contract. It covers all th
 kinds, a missing capability, signed out, duplicate link, wrong owner, a second device,
 recovery after restart, deletion and an unreachable service.
 `apps/web/src/account-link.test.ts` covers the browser client.
+`apps/web/browser/create-page-network.spec.ts` (Pages run, #239) records every failed
+request of a create → join → start journey on the production bundle: the only one is the
+`503 accounts-unavailable` account check, once per create-page load (twice on a dev
+build, from StrictMode), and the account section stays hidden.
 `apps/web/browser/hosted-account-cookie.spec.ts` (Pages run) serves the production
 bundle built from `deploy/client.json` at `https://moenarch.com/scrabble/`. It shows
 that the account page's host-only `Path=/` cookie reaches `/scrabble-api/account/session`
