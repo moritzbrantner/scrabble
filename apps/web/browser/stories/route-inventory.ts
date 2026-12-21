@@ -83,6 +83,8 @@ export const queryParameters: Readonly<Record<string, string>> = {
   view: "ROUTE-NAV: player, word-list, layout, board and unknown values",
   match: "ROUTE-NAV, ROUTE-INVITE: valid, missing, malformed, duplicated, expired, unknown",
   share: "ROUTE-NAV: valid word list, missing, malformed; valid layout not reached",
+  layout:
+    "Not reached by stories; custom-board-layouts.spec.ts covers Use → reload → create and a withdrawn share",
   lang: "ROUTE-QUERY: applied, reloaded, UI update, unsupported, duplicated; ROUTE-INVITE: forwarded",
   fixture: "ROUTE-NAV: playing, unknown; finished not reached (shared-board.spec.ts covers it)",
   launch: "ROUTE-NAV: valid and invalid",
