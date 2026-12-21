@@ -15,6 +15,7 @@ export default defineConfig({
     "**/performance-budgets.spec.ts",
     "**/rematch.spec.ts",
     "**/hosted-account-cookie.spec.ts",
+    "**/create-page-network.spec.ts",
   ],
   timeout: 30_000,
   retries: 0,
