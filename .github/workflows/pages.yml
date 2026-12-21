@@ -13,7 +13,7 @@ jobs:
       pages: write
       id-token: write
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/deploy-pages.yml@de9e40bfe3762ae174fc4555f0129f3fc36ec12e # main
+    uses: moritzbrantner/reusable-workflows/.github/workflows/deploy-pages.yml@6c721b929f829f21e0d2a4e6f0f2104a5be66a1f # main
     with:
       build_command: bun scripts/build-pages.ts
       artifact_path: dist
