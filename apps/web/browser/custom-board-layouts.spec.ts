@@ -535,6 +535,11 @@ test("a recipient in an independent browser uses and copies a shared square layo
     await shared.getByRole("button", { name: "Use for a new game", exact: true }).click();
     const boardLayout = recipient.getByRole("combobox", { name: "Board layout", exact: true });
     await expect(boardLayout.locator("option:checked")).toContainText(name);
+    // The selection survives reload until creation (#240), without any owner capability.
+    expect(recipient.url().includes(owner!.ownerCapability)).toBe(false);
+    await recipient.reload();
+    await expect(boardLayout.locator("option:checked")).toContainText(name);
+    const pendingUse = recipient.url();
     await recipient.getByRole("button", { name: "Create game", exact: true }).click();
     await expect(
       recipient.getByRole("link", { name: "Join this game", exact: true }),
@@ -645,6 +650,20 @@ test("a recipient in an independent browser uses and copies a shared square layo
         .getByRole("alert")
         .filter({ hasText: "This shared board layout is not available." }),
     ).toBeVisible();
+    // A pending "Use for a new game" selection of the withdrawn share fails explicitly
+    // instead of silently falling back to another layout.
+    await recipient.goto(pendingUse);
+    await expect(
+      recipient
+        .getByRole("alert")
+        .filter({ hasText: "This shared board layout is not available." }),
+    ).toBeVisible();
+    await expect(
+      recipient.getByRole("link", { name: "Create a new game", exact: true }),
+    ).toBeVisible();
+    await expect(recipient.getByRole("button", { name: "Create game", exact: true })).toHaveCount(
+      0,
+    );
     await copyPage.goto(`./?${fixtureQuery()}`);
     await expect(savedList(copyPage).getByRole("listitem")).toHaveCount(1);
     for (const client of [page, recipient]) {

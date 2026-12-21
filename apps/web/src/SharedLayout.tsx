@@ -10,21 +10,9 @@ import { type BoardChoice, layoutFailure } from "./CustomLayouts";
 import { boardRow, copyShared, fetchShared, type SharedLayout } from "./layout-library";
 import { useCopy } from "./preferences";
 
-export function SharedLayoutView({
-  api,
-  shareId,
-  onUse,
-}: {
-  api: string;
-  shareId: string;
-  onUse?: (choice: BoardChoice) => void;
-}) {
-  const { t } = useCopy();
+function useSharedLayout(api: string, shareId: string) {
   const [shared, setShared] = useState<SharedLayout>();
   const [unavailable, setUnavailable] = useState(false);
-  const [copy, setCopy] = useState<
-    { kind: "idle" | "saving" | "saved" } | { kind: "failed"; message: Copy }
-  >({ kind: "idle" });
   useEffect(() => {
     let active = true;
     void fetchShared(api, shareId)
@@ -42,10 +30,64 @@ export function SharedLayoutView({
       active = false;
     };
   }, [api, shareId]);
-  const choice: BoardChoice | undefined = shared && {
+  return { shared, unavailable };
+}
+
+function sharedChoice(shared: SharedLayout): BoardChoice {
+  return {
     value: `share:${shared.shareId}`,
     row: boardRow(shared.name, shared.board, shared.layout),
   };
+}
+
+/** Restores a layout chosen with "Use for a new game" after reload (#240).
+ * A withdrawn or unavailable share is an explicit error, never another layout. */
+export function SharedLayoutSelection({
+  api,
+  shareId,
+  onLoaded,
+}: {
+  api: string;
+  shareId: string;
+  onLoaded: (choice: BoardChoice) => void;
+}) {
+  const { t } = useCopy();
+  const { shared, unavailable } = useSharedLayout(api, shareId);
+  useEffect(() => {
+    if (shared) {
+      onLoaded(sharedChoice(shared));
+    }
+  }, [shared, onLoaded]);
+  return (
+    <main className="create-board">
+      <h1>Scrabble</h1>
+      {unavailable ? (
+        <>
+          <p role="alert">{t("shared.unavailable")}</p>
+          <NewGameLink />
+        </>
+      ) : (
+        <p role="status">{t("shared.loading")}</p>
+      )}
+    </main>
+  );
+}
+
+export function SharedLayoutView({
+  api,
+  shareId,
+  onUse,
+}: {
+  api: string;
+  shareId: string;
+  onUse?: (choice: BoardChoice) => void;
+}) {
+  const { t } = useCopy();
+  const { shared, unavailable } = useSharedLayout(api, shareId);
+  const [copy, setCopy] = useState<
+    { kind: "idle" | "saving" | "saved" } | { kind: "failed"; message: Copy }
+  >({ kind: "idle" });
+  const choice = shared && sharedChoice(shared);
   async function saveCopy() {
     if (!shared || copy.kind === "saving") {
       return;

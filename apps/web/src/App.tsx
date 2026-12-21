@@ -15,7 +15,7 @@ import { ConnectedBoard } from "./ConnectedBoard";
 import { useCopy } from "./preferences";
 import { SharedBoard } from "./SharedBoard";
 import { type BoardChoice } from "./CustomLayouts";
-import { SharedLayoutView } from "./SharedLayout";
+import { SharedLayoutSelection, SharedLayoutView } from "./SharedLayout";
 import { SharedWordListView } from "./SharedWordList";
 import { type WordChoice } from "./word-list-library";
 
@@ -50,6 +50,9 @@ export function App() {
       !/^s_[0-9a-f]{32}$/.test(connection?.get("share") ?? "")
     ) {
       return view === "layout" ? "shared.invalid" : "sharedWords.invalid";
+    }
+    if (connection?.has("layout") && !/^s_[0-9a-f]{32}$/.test(connection.get("layout") ?? "")) {
+      return "shared.invalid";
     }
     if (view !== "player" && matchId !== undefined && matchId !== null && !validInviteId(matchId)) {
       return "create.invalidConnection";
@@ -136,9 +139,11 @@ export function App() {
           ? {
               onUse: (choice: BoardChoice) => {
                 // Continue on the create page; the share stays a board choice only.
+                // `layout` keeps the public share id so reload restores it (#240).
                 const location = new URL(window.location.href);
                 location.searchParams.delete("view");
                 location.searchParams.delete("share");
+                location.searchParams.set("layout", choice.value.slice("share:".length));
                 window.history.replaceState(null, "", location);
                 setSharedUse(choice);
               },
@@ -146,6 +151,10 @@ export function App() {
           : {})}
       />
     );
+  }
+  const layoutShare = connection?.get("layout");
+  if (endpoint && api && layoutShare && sharedUse === undefined) {
+    return <SharedLayoutSelection api={api} shareId={layoutShare} onLoaded={setSharedUse} />;
   }
   if (api && connection?.get("view") === "word-list" && sharedWords === undefined) {
     return (

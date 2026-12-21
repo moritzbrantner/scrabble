@@ -3,7 +3,7 @@
 Authority: Decision Atlas **6.5**, owner option A on #234 and issue #237.
 
 At the browser URL interpretation boundary, every recognized query key is optional
-and single-valued: `match`, `view`, `lang`, `server`, `api`, `certificate`, `share`,
+and single-valued: `match`, `view`, `lang`, `server`, `api`, `certificate`, `share`, `layout`,
 `launch`, `session` and `fixture`. Two or more occurrences of any recognized key
 reject the entire route before lookup, creation, admission, account-library access
 or transport connection. This includes identical values, empty values, and keys
@@ -46,7 +46,7 @@ without requiring launch context. The parameter remains named `view`.
 
 Board recovery, invalid/unavailable invites, unrecognized views and failed share
 links offer **Create a new game**. This opens the existing setup flow, removing
-`match`, `view`, `share`, `launch`, `session`, `fixture` and the fragment from the
+`match`, `view`, `share`, `layout`, `launch`, `session`, `fixture` and the fragment from the
 current address while preserving language, connection settings and unrelated
 parameters. Opening setup does not create a match. Only its normal **Create game**
 action does that. Recovery leaves private board/player capabilities in their
@@ -58,6 +58,20 @@ Layout and word-list shares require an `s_` prefix followed by 32 lowercase hex
 digits. Malformed or missing share IDs show an invalid-share-link error before
 fetching the resource; a validly formed ID whose resource is withdrawn, expired
 or otherwise unavailable retains its distinct unavailable message.
+
+## Pending shared layout selection
+
+Authority: issue #240 (owner option A on #234, finding 4).
+
+**Use for a new game** on a shared layout replaces `view=layout&share=<id>` with
+`layout=<id>` on the setup address. `layout` carries only the public share id
+(the same use/copy grant as the share link), never an owner capability or player
+identity. Reload, back and forward to that address fetch the share again and
+preselect it as the board layout. A malformed id shows the invalid-share-link
+error; a withdrawn or otherwise unavailable share shows the unavailable message
+with **Create a new game** and never falls back to another layout. Creating the
+game removes `layout`; the created game's layout is fixed by the server at
+creation and is unaffected by later share changes.
 
 The independent `ROUTE-NAV` expected-state model intentionally replaces its
 unknown-view creation fallback and malformed-share unavailable expectation with
