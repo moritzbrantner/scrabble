@@ -84,11 +84,14 @@ test("waiting players prepare, persist and review a private pre-move; overlap cl
     await expect.poll(() => boardState()?.public.board.length).toBe(2);
     await expect(linEditor.locator(".tentative-square")).toHaveCount(0);
     await expect(linEditor.getByRole("status").first()).toContainText("whole pre-move was cleared");
-    expect(
-      await lin.evaluate(() =>
-        Object.keys(localStorage).filter((key) => key.startsWith("scrabble:premove:")),
-      ),
-    ).toEqual([]);
+    // The draft is persisted from an effect that can run after the status renders.
+    await expect
+      .poll(() =>
+        lin.evaluate(() =>
+          Object.keys(localStorage).filter((key) => key.startsWith("scrabble:premove:")),
+        ),
+      )
+      .toEqual([]);
 
     // 2. Lin passes; while Ada is active again Lin prepares a compatible pre-move.
     await linEditor.getByRole("button", { name: "Pass turn", exact: true }).click();
