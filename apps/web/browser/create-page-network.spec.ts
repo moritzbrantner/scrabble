@@ -4,8 +4,6 @@
 // the built Pages client and its isolated native fixture.
 import { expect, test, type BrowserContext, type Page } from "./fixtures";
 
-import { selectOpening } from "./game-fixture";
-
 type Failure = { page: string; method: string; path: string; status: number };
 
 function record(name: string, page: Page, failures: Failure[], consoleErrors: string[]) {
@@ -34,8 +32,9 @@ test("built create page fails only the unconfigured account check", async ({ pag
   record("board", page, failures, consoleErrors);
   const contexts: BrowserContext[] = [];
   try {
+    // No selectOpening: its fixed creation request id is idempotent, so reusing it here would
+    // hand playable-loop.spec.ts this already-started game on the shared Pages fixture.
     await page.goto("./");
-    await selectOpening(page);
     await expect(page.getByRole("button", { name: "Create game", exact: true })).toBeEnabled();
     // The account check has settled to "off": its section is hidden, not shown as failing.
     await expect.poll(() => failures.length).toBe(1);
