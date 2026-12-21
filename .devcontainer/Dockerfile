@@ -2,7 +2,7 @@
 # @playwright/test 1.63.0 and already contains Chromium with its system libraries.
 # Bun is the latest stable release at build time (BUN-001: no pinned Bun version) and
 # Rust comes from rust-toolchain.toml, so this file adds no second version authority.
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential ca-certificates curl git jq pkg-config unzip \
