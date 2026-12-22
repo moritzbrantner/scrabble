@@ -81,7 +81,6 @@ pub enum SelectionError {
 pub(crate) struct PreparedConfiguration {
     pub composed: ComposedRuleset,
     pub sources: ProfileSelection,
-    pub word_content: std::sync::Arc<[u8]>,
     pub word_hash: String,
 }
 struct Named<T> {
@@ -328,7 +327,7 @@ fn from_file(path: &Path, legacy: &Ruleset, dictionary: &WordList) -> ErrorResul
     let directory = path.parent().unwrap_or(Path::new("."));
     let mut total = words
         .iter()
-        .map(|row| row.profile.content().0.len())
+        .map(|row| crate::profiles::word_content_len(row.profile.dictionary()))
         .sum::<usize>();
     for row in raw.word_lists {
         let bytes = read_bounded(&directory.join(row.file), MAX_LIST_BYTES)?;
@@ -558,11 +557,9 @@ impl ProfileCatalog {
                     }
                     _ => SelectionError::InvalidRules,
                 })?;
-        let (word_content, word_hash) = words.content();
         Ok(PreparedConfiguration {
             composed,
-            word_content,
-            word_hash,
+            word_hash: words.content_hash().to_owned(),
             sources: ProfileSelection {
                 word_list: words.source().clone(),
                 tile: tiles.source().clone(),

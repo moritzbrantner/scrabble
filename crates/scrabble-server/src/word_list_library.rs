@@ -17,7 +17,7 @@ use crate::{
     account_link::{self, AccountIndex, Linked, LinkedLibrary},
     dictionary::hexadecimal,
     layout_library::{is_hex_id, random_hex, sync_directory},
-    profiles::WordListProfile,
+    profiles::{WordListProfile, word_content},
 };
 use ring::{digest, hmac};
 use scrabble_game::{
@@ -197,7 +197,7 @@ fn is_hash(value: &str) -> bool {
 struct Prepared {
     source: ContentIdentity,
     profile: WordListProfile,
-    content: std::sync::Arc<[u8]>,
+    content: Vec<u8>,
     hash: String,
     word_count: usize,
 }
@@ -283,12 +283,11 @@ fn prepare(source: ContentIdentity, words: &str, limits: &WordListLimits) -> Res
         )));
     }
     let profile = WordListProfile::new(list).map_err(|_| WordListLibraryError::Internal)?;
-    let (content, hash) = profile.content();
     Ok(Prepared {
         source,
+        content: word_content(profile.dictionary()),
+        hash: profile.content_hash().to_owned(),
         profile,
-        content,
-        hash,
         word_count,
     })
 }
@@ -633,8 +632,8 @@ impl WordListLibrary {
             .versions
             .insert(prepared.source.name.clone(), id.to_owned());
         index.bytes = (index.bytes + added).saturating_sub(released);
-        let words = String::from_utf8(prepared.content.to_vec())
-            .map_err(|_| WordListLibraryError::Internal)?;
+        let words =
+            String::from_utf8(prepared.content).map_err(|_| WordListLibraryError::Internal)?;
         Ok((Self::view(&stored), words))
     }
     /// Removes the original from the library and ends its sharing. Started matches keep

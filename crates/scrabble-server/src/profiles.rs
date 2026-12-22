@@ -67,7 +67,7 @@ fn content_identity<T: Serialize>(
 /// Prepared once; composing a new match shares the validated dictionary and its alphabet.
 pub struct WordListProfile {
     source: ContentIdentity,
-    content: OnceLock<(Arc<[u8]>, String)>,
+    content_hash: OnceLock<String>,
     dictionary: Arc<WordList>,
     alphabet: BTreeSet<char>,
 }
@@ -87,7 +87,7 @@ impl WordListProfile {
         Ok(Self {
             dictionary: Arc::new(words),
             source,
-            content: OnceLock::new(),
+            content_hash: OnceLock::new(),
             alphabet,
         })
     }
@@ -97,19 +97,32 @@ impl WordListProfile {
     pub(crate) fn source(&self) -> &ContentIdentity {
         &self.source
     }
-    pub(crate) fn content(&self) -> (Arc<[u8]>, String) {
-        self.content
-            .get_or_init(|| {
-                let mut bytes = Vec::new();
-                for word in self.dictionary.words() {
-                    bytes.extend_from_slice(word.as_bytes());
-                    bytes.push(b'\n');
-                }
-                let hash = hexadecimal(digest::digest(&digest::SHA256, &bytes).as_ref());
-                (Arc::from(bytes), hash)
-            })
-            .clone()
+    /// SHA-256 of `word_content`, computed once without keeping a second copy of the words.
+    pub(crate) fn content_hash(&self) -> &str {
+        self.content_hash.get_or_init(|| {
+            let mut hash = digest::Context::new(&digest::SHA256);
+            for word in self.dictionary.words() {
+                hash.update(word.as_bytes());
+                hash.update(b"\n");
+            }
+            hexadecimal(hash.finish().as_ref())
+        })
     }
+    pub(crate) fn dictionary(&self) -> &WordList {
+        &self.dictionary
+    }
+}
+/// The normalized persisted form: sorted distinct words, one per line.
+pub(crate) fn word_content(words: &WordList) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(word_content_len(words));
+    for word in words.words() {
+        bytes.extend_from_slice(word.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+pub(crate) fn word_content_len(words: &WordList) -> usize {
+    words.words().map(|word| word.len() + 1).sum()
 }
 
 pub struct TileProfile {
