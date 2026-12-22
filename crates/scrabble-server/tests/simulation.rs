@@ -68,6 +68,45 @@ fn started() -> ScrabbleSimulation {
     simulation
 }
 
+/// `cargo test --release -p scrabble-server --test simulation measure_ -- --ignored --nocapture`
+#[test]
+#[ignore = "measurement of the per-tick snapshot cost, not an assertion"]
+fn measure_idle_ticks_of_a_four_player_match() {
+    let mut rules = english_fixture();
+    rules.scoreless_turn_limit = 1000;
+    let simulation = ScrabbleSimulation::new(GameId::new(1), rules, [7; 32]).unwrap();
+    let mut runtime = MatchRuntime::new_with_replay_capture(simulation, 100);
+    let leases: Vec<_> = (1..=4)
+        .map(|token| runtime.admit(ReconnectToken([token; 16])).unwrap())
+        .collect();
+    let mut act = |player: u32, sequence, turn, action| {
+        let payload = command(player, sequence, turn, action);
+        let epoch = leases[player as usize - 1].connection_epoch;
+        runtime
+            .submit_command(player, epoch, sequence, &payload)
+            .unwrap();
+    };
+    act(1, 1, 0, Command::Start {});
+    for turn in 0..24 {
+        let sequence = 2 + (turn / 4) as u32;
+        act(1 + (turn % 4) as u32, sequence, turn, Command::Pass {});
+    }
+    let ticks = 2000;
+    let started = std::time::Instant::now();
+    let mut bytes = 0;
+    for _ in 0..ticks {
+        bytes += runtime.advance_tick().unwrap().payload.len();
+        for player in 1..=4 {
+            bytes += runtime.snapshot_for(player).unwrap().payload.len();
+        }
+    }
+    println!(
+        "{:?} per tick, {} snapshot bytes per tick",
+        started.elapsed() / ticks,
+        bytes / ticks as usize
+    );
+}
+
 #[test]
 fn finished_scores_are_private_projection_safe_and_survive_replay_and_recovery() {
     let fresh = || simulation().with_lifecycle(1000);
