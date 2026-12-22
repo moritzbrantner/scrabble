@@ -354,6 +354,57 @@ fn malformed_insecure_and_excess_subscriptions_are_rejected() {
 }
 
 #[test]
+fn a_refused_subscription_keeps_the_device_in_its_earlier_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let service = PushService::open(
+        directory.path(),
+        "https://board.example".into(),
+        false,
+        client(),
+    )
+    .unwrap();
+    let phone = device("https://push.example/phone".into()).subscription;
+    service.subscribe("table-1", 2, phone.clone()).unwrap();
+    for index in 0..scrabble_server::push::MAX_DEVICES_PER_PLAYER {
+        let other = device(format!("https://push.example/{index}"));
+        service.subscribe("table-2", 5, other.subscription).unwrap();
+    }
+    assert!(service.subscribe("table-2", 5, phone).is_err());
+    let turn = |active: u32, turn: &str| Observation::Turn {
+        active,
+        turn: turn.into(),
+    };
+    service.observe("table-1", turn(3, "0"));
+    assert_eq!(service.observe("table-1", turn(2, "1")).len(), 1);
+}
+
+#[test]
+fn unchanged_observations_do_not_rewrite_the_subscription_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let service = PushService::open(
+        directory.path(),
+        "https://board.example".into(),
+        false,
+        client(),
+    )
+    .unwrap();
+    let phone = device("https://push.example/phone".into()).subscription;
+    service.subscribe("table-1", 2, phone).unwrap();
+    let turn = |turn: &str| Observation::Turn {
+        active: 2,
+        turn: turn.into(),
+    };
+    service.observe("table-1", turn("0"));
+    let file = directory.path().join("subscriptions.json");
+    std::fs::remove_file(&file).unwrap();
+    service.observe("table-1", turn("0"));
+    service.observe("table-1", Observation::Waiting);
+    assert!(!file.exists(), "an unchanged turn must not be written");
+    service.observe("table-1", turn("1"));
+    assert!(file.exists());
+}
+
+#[test]
 fn only_the_authoritative_playing_phase_announces_a_turn() {
     let payload = |phase: serde_json::Value| {
         serde_json::to_vec(&serde_json::json!({"game":{"phase":phase}})).unwrap()
