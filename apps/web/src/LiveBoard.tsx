@@ -29,6 +29,9 @@ import {
 } from "./transport/resume-capability";
 import { ProtocolError } from "./transport/wire";
 
+/** One object: every snapshot of a started match sets it, and only a new object renders. */
+const idle = { kind: "idle" } as const;
+
 /** Shared board projection and authenticated Start control. */
 export function LiveBoard({
   endpoint,
@@ -165,7 +168,7 @@ export function LiveBoard({
           }
           if (current.phase.kind !== "lobby") {
             clearTimeout(timeout.current);
-            setStart({ kind: "idle" });
+            setStart(idle);
           }
         },
       });

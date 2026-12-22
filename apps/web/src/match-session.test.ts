@@ -28,6 +28,27 @@ test("local trust decodes one SHA-256 digest and rejects anything else", () => {
   expect(() => localTrust("AB".repeat(32))).toThrow("certificate hash");
 });
 
+test("an unchanged snapshot keeps its projection and clock reading, a changed one does not", () => {
+  const session = new MatchSession(() => {});
+  session.observe({ kind: "synchronizing", admission });
+  const timed = {
+    ...fixtures.snapshots.playing,
+    clock: { players: [], turn_started_at_ms: 0, expires_at_ms: 60_000 },
+  };
+  const first = session.decode(frame(timed))!;
+  const reading = session.clock(frame(timed, 40n), first)!;
+  expect(session.decode(frame(timed, 41n))).toBe(first);
+  expect(session.clock(frame(timed, 41n), first)).toBe(reading);
+  // The local clock and the server's ticks disagree: take the new reading.
+  expect(session.clock(frame(timed, 60n), first)?.serverMs).toBe(3000);
+  const changed = session.decode(frame({ ...timed, remaining_tiles: 1 }, 61n))!;
+  expect(changed.public.remaining_tiles).toBe(1);
+  expect(session.clock(frame(timed, 61n), changed)?.serverMs).toBe(3050);
+  // A new connection validates its first snapshot again.
+  session.observe({ kind: "synchronizing", admission });
+  expect(session.decode(frame({ ...timed, remaining_tiles: 1 }, 62n))).not.toBe(changed);
+});
+
 test("a session decodes only after admission and pins the first snapshot's rules", () => {
   const pinned: Ruleset[] = [];
   const session = new MatchSession((rules) => pinned.push(rules));
