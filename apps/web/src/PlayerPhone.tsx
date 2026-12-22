@@ -46,6 +46,8 @@ type State =
   | { kind: "joining" }
   | { kind: "joined"; message?: Copy }
   | { kind: "failed"; message: Copy; foregroundRetry?: boolean };
+/** One object: every snapshot confirms it, and only a new state object renders. */
+const joined: State = { kind: "joined" };
 function validName(name: string): boolean {
   const characters = Array.from(name.trim());
   return (
@@ -251,7 +253,7 @@ export function PlayerPhone({
               return;
             }
             clearTimeout(nameTimeout);
-            setState({ kind: "joined" });
+            setState(joined);
           },
         });
         activeClient.current = client;

@@ -93,13 +93,22 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
   const prefix = new Uint8Array(16);
   view(prefix).setBigUint64(0, tick);
   view(prefix).setBigUint64(8, BigInt(payload.length));
-  let hash = 0xcbf29ce484222325n;
+  // 64-bit FNV-1a on 32-bit halves: this runs for every payload byte 20 times a second, where
+  // BigInt arithmetic takes milliseconds. The prime is 2^40 + 435, and `low * 435` is exact.
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
   for (const part of [prefix, payload]) {
     for (const byte of part) {
-      hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+      low = (low ^ byte) >>> 0;
+      const product = low * 435;
+      high = (Math.imul(high, 435) + Math.floor(product / 0x100000000) + (low << 8)) >>> 0;
+      low = product >>> 0;
     }
   }
-  check(hash === stateHash, "Snapshot integrity check failed");
+  check(
+    high === data.getUint32(10) && low === data.getUint32(14),
+    "Snapshot integrity check failed",
+  );
   return { tick, stateHash, payload };
 }
 
