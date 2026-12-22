@@ -1,5 +1,19 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+
+// Changing the theme fades colours; axe must judge the final ones, not a half-blended frame.
+async function settledViolations(page: Page) {
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((animation) => animation instanceof CSSTransition)
+        .map((animation) => animation.finished),
+    ),
+  );
+  return (await new AxeBuilder({ page }).analyze()).violations;
+}
 
 test("language and explicit themes persist; system theme follows the browser", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
@@ -16,7 +30,7 @@ test("language and explicit themes persist; system theme follows the browser", a
   await appearance.selectOption("dark");
   await expect(page.locator("html")).toHaveClass("dark");
   expect(await bodyBackground()).not.toBe(lightBackground);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await settledViolations(page)).toEqual([]);
   await page
     .getByRole("combobox", { name: "Sprache der Oberfläche", exact: true })
     .selectOption("es");
@@ -37,7 +51,7 @@ test("language and explicit themes persist; system theme follows the browser", a
   await page.getByRole("combobox", { name: "Apariencia", exact: true }).selectOption("light");
   await expect(page.locator("html")).not.toHaveClass("dark");
   expect(await bodyBackground()).toBe(lightBackground);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await settledViolations(page)).toEqual([]);
 });
 
 test("unsupported language and corrupt preferences fall back to English", async ({ page }) => {
@@ -62,7 +76,7 @@ test("an existing validation error changes language without a reload", async ({ 
   await page.getByRole("combobox", { name: "Interface language", exact: true }).selectOption("de");
   await expect(page.getByRole("alert")).not.toHaveText(before ?? "");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await settledViolations(page)).toEqual([]);
 });
 
 test("blocked storage is announced without opening Settings when changing appearance", async ({
@@ -80,7 +94,7 @@ test("blocked storage is announced without opening Settings when changing appear
   await expect(page.getByRole("alert")).toHaveText(
     "Preferences could not be saved. They apply to this page.",
   );
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await settledViolations(page)).toEqual([]);
 });
 
 test("restricted preference storage keeps the page usable and explains persistence", async ({
@@ -97,5 +111,5 @@ test("restricted preference storage keeps the page usable and explains persisten
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("combobox", { name: "Darstellung", exact: true }).selectOption("dark");
   await expect(page.locator("html")).toHaveClass("dark");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await settledViolations(page)).toEqual([]);
 });
