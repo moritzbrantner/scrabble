@@ -9,7 +9,11 @@ use scrabble_game::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub const SCRABBLE_TICK_HZ: u16 = 20;
 pub const PREVIEW_LIFETIME_TICKS: u64 = 2 * SCRABBLE_TICK_HZ as u64;
@@ -23,6 +27,17 @@ pub struct ScrabbleSimulation {
     lifecycle: Option<MatchLifecycle>,
     board: Option<BoardLobby>,
     preview_deadline: Option<(PlayerId, u64)>,
+    payloads: RefCell<SnapshotPayloads>,
+}
+
+/// Serialized snapshots of the current state. The runtime asks for all of them every tick,
+/// while a turn-based match changes only on commands, expiry and presence; no payload
+/// contains the tick. Every mutation calls `ScrabbleSimulation::changed`.
+#[derive(Default)]
+struct SnapshotPayloads {
+    canonical: Option<Vec<u8>>,
+    /// Player -> presence of each admitted player (in `admitted` order) and the payload.
+    players: BTreeMap<u32, (Vec<bool>, Vec<u8>)>,
 }
 
 struct BoardLobby {
@@ -142,6 +157,7 @@ impl ScrabbleSimulation {
         if now_ms < expires_at {
             return Ok(());
         }
+        self.changed();
         self.session.timeout_at(turn, now_ms).map_err(error)?;
         if matches!(self.session.state().phase(), Phase::Finished { .. })
             && let Some(lifecycle) = &mut self.lifecycle
@@ -173,7 +189,13 @@ impl ScrabbleSimulation {
             lifecycle: None,
             board: None,
             preview_deadline: None,
+            payloads: RefCell::default(),
         })
+    }
+
+    /// Drops the serialized snapshots; call before any mutation other than the tick itself.
+    fn changed(&mut self) {
+        *self.payloads.get_mut() = SnapshotPayloads::default();
     }
 
     pub(crate) fn with_board_authority(
@@ -224,10 +246,60 @@ impl ScrabbleSimulation {
         }
         Ok(PlayerId::new(u64::from(player_id)))
     }
+
+    fn canonical_payload(&self) -> Result<Vec<u8>, SimulationError> {
+        #[derive(Serialize)]
+        struct Canonical<'a> {
+            version: u8,
+            admitted: &'a BTreeSet<u32>,
+            last_admitted_player: Option<u32>,
+            game: &'a RawValue,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lifecycle: Option<&'a MatchLifecycle>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            board: Option<CanonicalBoard>,
+        }
+        #[derive(Serialize)]
+        struct CanonicalBoard {
+            owner: Option<u32>,
+        }
+        let game = self.session.state().canonical_bytes().map_err(error)?;
+        let game: Box<RawValue> = serde_json::from_slice(&game).map_err(error)?;
+        serde_json::to_vec(&Canonical {
+            version: if self.board.is_some() { 2 } else { 1 },
+            admitted: &self.admitted,
+            last_admitted_player: self.last_admitted_player,
+            game: &game,
+            lifecycle: self.lifecycle.as_ref(),
+            board: self
+                .board
+                .as_ref()
+                .map(|board| CanonicalBoard { owner: board.owner }),
+        })
+        .map_err(error)
+    }
+
+    fn player_payload(
+        &self,
+        player_id: u32,
+        is_connected: impl Fn(u32) -> bool,
+    ) -> Result<Vec<u8>, SimulationError> {
+        let mut snapshot = self.player_projection(PlayerId::new(u64::from(player_id)))?;
+        for player in &mut snapshot.public.players {
+            let id = u32::try_from(player.id.get()).map_err(error)?;
+            player.connected = Some(is_connected(id));
+        }
+        // A recovered replay may re-derive an offline player's draft; never echo it back.
+        if !is_connected(player_id) {
+            snapshot.own_preview = None;
+        }
+        serde_json::to_vec(&snapshot).map_err(error)
+    }
 }
 
 impl GameSimulation for ScrabbleSimulation {
     fn connection_changed(&mut self, player_id: u32) {
+        self.changed();
         let player = PlayerId::new(u64::from(player_id));
         self.session.clear_preview_for(player);
         if self
@@ -249,6 +321,7 @@ impl GameSimulation for ScrabbleSimulation {
     }
 
     fn add_player(&mut self, player_id: u32) -> Result<(), SimulationError> {
+        self.changed();
         if self
             .last_admitted_player
             .is_some_and(|last| player_id <= last)
@@ -286,6 +359,7 @@ impl GameSimulation for ScrabbleSimulation {
         if !self.admitted.contains(&player_id) {
             return Ok(false);
         }
+        self.changed();
         let player = PlayerId::new(u64::from(player_id));
         if matches!(self.session.state().phase(), Phase::Lobby {}) {
             if self.session.state().rack(player).is_some() {
@@ -321,6 +395,7 @@ impl GameSimulation for ScrabbleSimulation {
         }
         let envelope = CommandEnvelope::decode(payload).map_err(error)?;
         let now_ms = match_time_ms(self.tick)?;
+        self.changed();
         if let Some(board) = &mut self.board {
             match &envelope.command {
                 Command::ClaimBoard { request_id } => {
@@ -389,6 +464,7 @@ impl GameSimulation for ScrabbleSimulation {
         if let Some((player, deadline)) = self.preview_deadline
             && self.tick >= deadline
         {
+            self.changed();
             self.session.clear_preview_for(player);
             self.preview_deadline = None;
         }
@@ -400,35 +476,14 @@ impl GameSimulation for ScrabbleSimulation {
     }
 
     fn snapshot(&self) -> Result<SimulationSnapshot, SimulationError> {
-        #[derive(Serialize)]
-        struct Canonical<'a> {
-            version: u8,
-            admitted: &'a BTreeSet<u32>,
-            last_admitted_player: Option<u32>,
-            game: &'a RawValue,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            lifecycle: Option<&'a MatchLifecycle>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            board: Option<CanonicalBoard>,
-        }
-        #[derive(Serialize)]
-        struct CanonicalBoard {
-            owner: Option<u32>,
-        }
-        let game = self.session.state().canonical_bytes().map_err(error)?;
-        let game: Box<RawValue> = serde_json::from_slice(&game).map_err(error)?;
-        let payload = serde_json::to_vec(&Canonical {
-            version: if self.board.is_some() { 2 } else { 1 },
-            admitted: &self.admitted,
-            last_admitted_player: self.last_admitted_player,
-            game: &game,
-            lifecycle: self.lifecycle.as_ref(),
-            board: self
-                .board
-                .as_ref()
-                .map(|board| CanonicalBoard { owner: board.owner }),
-        })
-        .map_err(error)?;
+        let mut payloads = self.payloads.borrow_mut();
+        let payload = match &payloads.canonical {
+            Some(payload) => {
+                debug_assert!(*payload == self.canonical_payload()?);
+                payload.clone()
+            }
+            None => payloads.canonical.insert(self.canonical_payload()?).clone(),
+        };
         Ok(SimulationSnapshot::new(self.tick, payload))
     }
 
@@ -443,17 +498,24 @@ impl GameSimulation for ScrabbleSimulation {
         player_id: u32,
         context: game_server::PlayerSnapshotContext<'_>,
     ) -> Result<SimulationSnapshot, SimulationError> {
-        let player = self.require_admitted(player_id)?;
-        let mut snapshot = self.player_projection(player)?;
-        for player in &mut snapshot.public.players {
-            let id = u32::try_from(player.id.get()).map_err(error)?;
-            player.connected = Some(context.is_connected(id));
-        }
-        // A recovered replay may re-derive an offline player's draft; never echo it back.
-        if !context.is_connected(player_id) {
-            snapshot.own_preview = None;
-        }
-        let payload = serde_json::to_vec(&snapshot).map_err(error)?;
+        self.require_admitted(player_id)?;
+        let is_connected = |id| context.is_connected(id);
+        // Presence is the runtime's, not ours. A seat no longer admitted is always offline.
+        let presence: Vec<bool> = self.admitted.iter().map(|&id| is_connected(id)).collect();
+        let mut payloads = self.payloads.borrow_mut();
+        let payload = match payloads.players.get(&player_id) {
+            Some((known, payload)) if *known == presence => {
+                debug_assert!(*payload == self.player_payload(player_id, is_connected)?);
+                payload.clone()
+            }
+            _ => {
+                let payload = self.player_payload(player_id, is_connected)?;
+                payloads
+                    .players
+                    .insert(player_id, (presence, payload.clone()));
+                payload
+            }
+        };
         Ok(SimulationSnapshot::new(self.tick, payload))
     }
 }
