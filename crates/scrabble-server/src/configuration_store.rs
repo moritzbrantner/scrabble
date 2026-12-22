@@ -4,7 +4,7 @@ use crate::{
     profile_catalog::{PreparedConfiguration, Selection, read_bounded},
     profiles::{
         BoardProfile, ComposedRuleset, MatchRules, ProfileSelection, TileProfile, WordListProfile,
-        compose_timed_profiles,
+        compose_timed_profiles, word_content,
     },
 };
 use game_server::MatchId;
@@ -19,7 +19,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -35,12 +35,14 @@ struct Manifest {
 pub(crate) struct RegisteredConfiguration {
     pub selection: Selection,
     pub configuration: ComposedRuleset,
+    /// Keeps a restored word list shareable for as long as one of its matches is registered.
+    _restored_words: Option<Arc<WordListProfile>>,
 }
 pub(crate) struct ConfigurationStore {
     directory: PathBuf,
     key: hmac::Key,
     cache: Mutex<HashMap<String, Arc<RegisteredConfiguration>>>,
-    restored_words: Mutex<HashMap<String, Arc<WordListProfile>>>,
+    restored_words: Mutex<HashMap<String, Weak<WordListProfile>>>,
 }
 fn regular_bytes(path: &Path, limit: u64) -> ErrorResult<Vec<u8>> {
     if !fs::symlink_metadata(path)?.file_type().is_file() {
@@ -186,7 +188,7 @@ impl ConfigurationStore {
             .lock()
             .map_err(|_| "dictionary cache unavailable")?
             .get(&key)
-            .cloned();
+            .and_then(Weak::upgrade);
         let words = match cached {
             Some(value) => value,
             None => {
@@ -194,10 +196,12 @@ impl ConfigurationStore {
                     manifest.sources.word_list.clone(),
                     std::str::from_utf8(&bytes)?,
                 )?)?);
-                self.restored_words
+                let mut restored = self
+                    .restored_words
                     .lock()
-                    .map_err(|_| "dictionary cache unavailable")?
-                    .insert(key, Arc::clone(&words));
+                    .map_err(|_| "dictionary cache unavailable")?;
+                restored.retain(|_, words| words.strong_count() > 0);
+                restored.insert(key, Arc::downgrade(&words));
                 words
             }
         };
@@ -225,6 +229,7 @@ impl ConfigurationStore {
         let result = Arc::new(RegisteredConfiguration {
             selection: manifest.selection,
             configuration: composed,
+            _restored_words: Some(words),
         });
         self.cache
             .lock()
@@ -247,7 +252,7 @@ impl ConfigurationStore {
             // Publish a missing version from the prepared immutable catalog bytes. Existing
             // versions must verify; never overwrite a conflicting or corrupt input.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                publish(&words, &prepared.word_content)?;
+                publish(&words, &word_content(&prepared.composed.dictionary))?;
             }
             Err(error) => return Err(error.into()),
             Ok(_) => {
@@ -274,6 +279,7 @@ impl ConfigurationStore {
                 Arc::new(RegisteredConfiguration {
                     selection,
                     configuration: prepared.composed,
+                    _restored_words: None,
                 }),
             );
         Ok(())
@@ -288,5 +294,59 @@ impl ConfigurationStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile_catalog::ProfileCatalog;
+    use scrabble_game::ruleset::english_fixture;
+
+    fn prepared(words: &str) -> (ProfileCatalog, PreparedConfiguration) {
+        let rules = english_fixture();
+        let words = WordList::from_text(rules.dictionary.clone(), words).unwrap();
+        let catalog = ProfileCatalog::load(None, &rules, &words).unwrap();
+        let selection: Selection =
+            serde_json::from_value(catalog.public_hex()["defaults"]["selection"].clone()).unwrap();
+        let prepared = catalog
+            .resolve(&selection, MatchRules::from(&rules))
+            .unwrap();
+        (catalog, prepared)
+    }
+    fn store(directory: &Path) -> ConfigurationStore {
+        ConfigurationStore::new(
+            directory.to_owned(),
+            hmac::Key::new(hmac::HMAC_SHA256, &[7; 32]),
+        )
+    }
+
+    #[test]
+    fn a_restored_dictionary_is_shared_while_used_and_released_with_its_last_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let ids = ["p_one", "p_two"].map(|id| MatchId::new(id).unwrap());
+        for id in &ids {
+            store(directory.path())
+                .register(id, prepared("CAT\nAT\n").1)
+                .unwrap();
+        }
+        // A new store has no cached configuration, as after a server restart.
+        let restarted = store(directory.path());
+        let [first, second] = ids.each_ref().map(|id| {
+            restarted
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .configuration
+                .dictionary
+                .clone()
+        });
+        assert!(Arc::ptr_eq(&first, &second));
+        let dictionary = Arc::downgrade(&first);
+        drop((first, second));
+        restarted.retire(&ids[0]).unwrap();
+        assert!(dictionary.upgrade().is_some());
+        restarted.retire(&ids[1]).unwrap();
+        assert!(dictionary.upgrade().is_none());
     }
 }
