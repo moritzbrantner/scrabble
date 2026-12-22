@@ -165,7 +165,9 @@ impl PushService {
         subscription: Subscription,
     ) -> Result<(), &'static str> {
         self.validate(&subscription)?;
-        let mut state = self.state.lock().map_err(|_| "push state unavailable")?;
+        let mut current = self.state.lock().map_err(|_| "push state unavailable")?;
+        // Publish only an accepted, saved change: a refused move keeps the device where it was.
+        let mut state = current.clone();
         // An endpoint identifies one browser installation: rebinding it moves the device.
         for players in state.subscriptions.values_mut() {
             for devices in players.values_mut() {
@@ -193,7 +195,9 @@ impl PushService {
         devices.push(subscription);
         prune(&mut state);
         self.persist(&state)
-            .map_err(|_| "push state could not be saved")
+            .map_err(|_| "push state could not be saved")?;
+        *current = state;
+        Ok(())
     }
 
     /// Removes only this player's device with the given endpoint.
@@ -236,11 +240,14 @@ impl PushService {
                 state.notified.remove(match_id);
                 vec![]
             }
-            Observation::Waiting => vec![],
+            // The watcher polls every second; only a change is worth a synced file write.
+            Observation::Waiting => return vec![],
+            Observation::Turn { turn, .. } if state.notified.get(match_id) == Some(&turn) => {
+                return vec![];
+            }
             Observation::Turn { active, turn } => {
-                let previous = state.notified.insert(match_id.to_owned(), turn.clone());
-                match previous {
-                    Some(previous) if previous != turn => state
+                match state.notified.insert(match_id.to_owned(), turn) {
+                    Some(_) => state
                         .subscriptions
                         .get(match_id)
                         .and_then(|players| players.get(&active))
@@ -255,7 +262,7 @@ impl PushService {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    _ => vec![],
+                    None => vec![],
                 }
             }
         };
