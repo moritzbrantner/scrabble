@@ -27,7 +27,7 @@ export default defineConfig(({ mode }) => ({
           },
           proxy: {
             "/api": {
-              target: "http://127.0.0.1:8081",
+              target: `http://127.0.0.1:${process.env.SCRABBLE_API_PORT ?? "8081"}`,
               rewrite: (path: string) => path.replace(/^\/api(?=\/|$)/, ""),
             },
           },
