@@ -10,7 +10,7 @@
 
 ## Shared conventions and task inspection
 
-- Repository-local instructions take precedence over applicable installed convention modules. Until the official installer has populated `conventions.json`, `conventions.lock.json`, and `.conventions/`, resolve the current `coding-agent-conventions` source through `coding-tooling` and report unavailable policy rather than guessing.
+- Repository-local instructions take precedence over the shared convention modules that `conventions.json` selects. Before implementing, read the current rules in `coding-agent-conventions` (`coding-tooling conventions resolve` lists them; no copy is kept here). Report unavailable policy rather than guessing.
 - Prefer `coding-tooling inspect --target <existing-path> --json` to find relevant context and checks. Retain root/ancestor instructions and the repository completion gate.
 
 ## Verification
