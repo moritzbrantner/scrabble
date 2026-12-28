@@ -1,5 +1,13 @@
 import { Button } from "@moritzbrantner/ui/client";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 
 import { copy, type Copy, type CopyKey } from "./copy";
 import { boardCells, containsCell, hexCellStyle, hexBoardStyle } from "./board-geometry";
@@ -143,14 +151,18 @@ export function MoveEditor({
     }
   }, [exchanging]);
   const exchangeButton = useRef<HTMLButtonElement>(null);
-  const restoreExchangeFocus = useRef(false);
-  useEffect(() => {
-    if (!exchanging && enabled && restoreExchangeFocus.current) {
-      restoreExchangeFocus.current = false;
-      exchangeButton.current?.focus();
-    }
-  }, [exchanging, enabled]);
   const passButton = useRef<HTMLButtonElement>(null);
+  // A confirmation takes the place of the turn actions, so the button that opened it
+  // regains focus only once it is rendered again.
+  const confirmingExchange = exchange !== undefined && enabled;
+  const confirmingPass = !stale && state.confirmPass === true && enabled;
+  const restoreFocus = useRef<RefObject<HTMLButtonElement | null>>(undefined);
+  useEffect(() => {
+    if (!exchanging && !confirmingPass && enabled && restoreFocus.current !== undefined) {
+      restoreFocus.current.current?.focus();
+      restoreFocus.current = undefined;
+    }
+  }, [exchanging, confirmingPass, enabled]);
   const problem = draftProblem(snapshot, rules, current);
   // Active turn: the server's private estimate (Decision 1.55). Waiting: a local,
   // non-authoritative estimate without dictionary hints (Decision 1.54).
@@ -219,6 +231,31 @@ export function MoveEditor({
         center.offsetTop - board.current.clientHeight / 2 + center.offsetHeight / 2;
     }
   }, [snapshot.public.game_id]);
+  // Feedback and scores between the board and the rack take height from the board, never
+  // from the rack or actions. Keep the square being edited in view when that happens.
+  useEffect(() => {
+    const region = board.current;
+    if (region === null) {
+      return;
+    }
+    let height = region.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const previous = height;
+      height = region.clientHeight;
+      const square = region.querySelector<HTMLElement>("[data-square-index][tabindex='0']");
+      if (square === null) {
+        return;
+      }
+      const bottom = square.offsetTop + square.offsetHeight;
+      const wasVisible =
+        square.offsetTop >= region.scrollTop && bottom <= region.scrollTop + previous;
+      if (wasVisible && bottom > region.scrollTop + height) {
+        region.scrollTop = bottom - height;
+      }
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, []);
   function edit(action: DraftAction) {
     if (exchanging || (!editable && action.kind !== "reset")) {
       return;
@@ -233,6 +270,8 @@ export function MoveEditor({
     if (!editable || exchanging) {
       return;
     }
+    // Safari does not focus a tapped button.
+    setFocusSquare(row * rules.board_size + column);
     const placed = current.placements.find(
       (tile) => tile.coordinate.row === row && tile.coordinate.column === column,
     );
@@ -492,9 +531,10 @@ export function MoveEditor({
           if (pending) {
             return;
           }
-          restoreExchangeFocus.current = exchanging;
-          if (state.confirmPass) {
-            passButton.current?.focus();
+          if (exchanging) {
+            restoreFocus.current = exchangeButton;
+          } else if (state.confirmPass) {
+            restoreFocus.current = passButton;
           }
           setState({ draft: current, message: copy("editor.cancelled") });
           editor.current
@@ -503,35 +543,6 @@ export function MoveEditor({
         }
       }}
     >
-      <PlayerRack
-        rack={{ ...snapshot.own_rack, tiles: rackTiles }}
-        rules={rules}
-        canAct={editable}
-        selection={{
-          selected: exchange ?? (selected === undefined ? [] : [selected]),
-          placed: current.placements.map((tile) => tile.tile_id),
-          ...(dragging === undefined ? {} : { dragging }),
-          onPointerDown: (tileId, event) => beginDrag(tileId, "rack", event),
-          onKeyDown: rackKey,
-          onSelect: (tileId) => {
-            if (editable && !suppressClick.current) {
-              setState(
-                exchange === undefined
-                  ? { draft: current, selected: tileId }
-                  : {
-                      draft: current,
-                      exchange: exchange.includes(tileId)
-                        ? exchange.filter((id) => id !== tileId)
-                        : [...exchange, tileId],
-                    },
-              );
-            }
-          },
-        }}
-      />
-      <p role="status" aria-live="polite">
-        {t(feedback)}
-      </p>
       <div
         className="phone-board"
         ref={board}
@@ -625,6 +636,9 @@ export function MoveEditor({
           })}
         </div>
       </div>
+      <p role="status" aria-live="polite">
+        {t(feedback)}
+      </p>
       {evaluation?.status === "valid" && (
         <MoveAnalysis
           analysis={evaluation.analysis}
@@ -641,43 +655,7 @@ export function MoveEditor({
           {t(`hex.error.${evaluation.problem}`, { words: evaluation.words.join(", ") })}
         </p>
       )}
-      <details className={touch ? "sr-only keyboard-help" : "keyboard-help"}>
-        <summary>{t("command.help")}</summary>
-        <p id={keyboardHelp}>{t("editor.keyboard")}</p>
-        <dl>
-          {boardCommands.map((command) => (
-            <div key={command.key}>
-              <dt>
-                <kbd>{command.key}</kbd>
-              </dt>
-              <dd>{t(command.label)}</dd>
-            </div>
-          ))}
-          <div>
-            <dt>
-              <kbd>Enter / Space</kbd>
-            </dt>
-            <dd>{t("command.place")}</dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>Escape</kbd>
-            </dt>
-            <dd>{t("command.cancel")}</dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>Alt + ← / →</kbd>
-            </dt>
-            <dd>{t("command.rackMove")}</dd>
-          </div>
-        </dl>
-      </details>
-      <div ref={ghost} className="drag-ghost rack-tile" aria-hidden="true" hidden={!draggedLetter}>
-        {draggedLetter !== undefined && (
-          <span className={faceClass(draggedLetter)}>{draggedLetter}</span>
-        )}
-      </div>
+      {!canExchange && <p>{t("editor.exchangeMinimum", { count: rules.exchange_minimum_bag })}</p>}
       {blank !== undefined && editable && (
         <div className="blank-choices" role="group" aria-label={t("editor.blankTitle")}>
           {rules.tiles.flatMap((tile, index) =>
@@ -717,57 +695,33 @@ export function MoveEditor({
           </Button>
         </div>
       )}
-      <div className="draft-actions">
-        <Button
-          disabled={
-            !editable ||
-            exchanging ||
-            selected === undefined ||
-            !current.placements.some((tile) => tile.tile_id === selected)
-          }
-          onClick={() => selected !== undefined && edit({ kind: "remove", tileId: selected })}
-        >
-          {t("editor.return")}
-        </Button>
-        <Button
-          disabled={
-            pending ||
-            exchanging ||
-            (current.placements.length === 0 && selected === undefined && blank === undefined)
-          }
-          onClick={() => edit({ kind: "reset" })}
-        >
-          {t("editor.cancel")}
-        </Button>
-        <Button
-          disabled={
-            !enabled ||
-            exchanging ||
-            problem !== undefined ||
-            awaitingAnalysis ||
-            blank !== undefined
-          }
-          onClick={() => void submit("commit")}
-        >
-          {t("editor.commit")}
-        </Button>
-        <Button
-          ref={passButton}
-          disabled={!enabled || exchanging}
-          onClick={() => setState({ draft: current, confirmPass: true })}
-        >
-          {t("editor.pass")}
-        </Button>
-        <Button
-          ref={exchangeButton}
-          disabled={!enabled || exchanging || !canExchange}
-          onClick={() => setState({ draft: current, exchange: [] })}
-        >
-          {t("editor.exchange")}
-        </Button>
-      </div>
-      {!canExchange && <p>{t("editor.exchangeMinimum", { count: rules.exchange_minimum_bag })}</p>}
-      {exchange !== undefined && enabled && (
+      <PlayerRack
+        rack={{ ...snapshot.own_rack, tiles: rackTiles }}
+        rules={rules}
+        canAct={editable}
+        selection={{
+          selected: exchange ?? (selected === undefined ? [] : [selected]),
+          placed: current.placements.map((tile) => tile.tile_id),
+          ...(dragging === undefined ? {} : { dragging }),
+          onPointerDown: (tileId, event) => beginDrag(tileId, "rack", event),
+          onKeyDown: rackKey,
+          onSelect: (tileId) => {
+            if (editable && !suppressClick.current) {
+              setState(
+                exchange === undefined
+                  ? { draft: current, selected: tileId }
+                  : {
+                      draft: current,
+                      exchange: exchange.includes(tileId)
+                        ? exchange.filter((id) => id !== tileId)
+                        : [...exchange, tileId],
+                    },
+              );
+            }
+          },
+        }}
+      />
+      {confirmingExchange && (
         <div className="pass-confirmation" role="group" aria-label={t("editor.exchange")}>
           <p>{t("editor.exchangeHelp")}</p>
           <Button
@@ -781,8 +735,9 @@ export function MoveEditor({
             {t("editor.confirmExchange")}
           </Button>
           <Button
+            variant="outline"
             onClick={() => {
-              restoreExchangeFocus.current = true;
+              restoreFocus.current = exchangeButton;
               setState({ draft: current });
             }}
           >
@@ -790,22 +745,109 @@ export function MoveEditor({
           </Button>
         </div>
       )}
-      {!stale && state.confirmPass === true && enabled && (
+      {confirmingPass && (
         <div className="pass-confirmation" role="group" aria-label={t("editor.confirmPass")}>
           <p>{t("editor.passHelp")}</p>
           <Button autoFocus onClick={() => void submit("pass")}>
             {t("editor.confirmPass")}
           </Button>
           <Button
+            variant="outline"
             onClick={() => {
+              restoreFocus.current = passButton;
               setState({ draft: current });
-              passButton.current?.focus();
             }}
           >
             {t("editor.keep")}
           </Button>
         </div>
       )}
+      {!confirmingExchange && !confirmingPass && (
+        <div className="draft-actions">
+          <Button
+            variant="outline"
+            disabled={
+              !editable ||
+              exchanging ||
+              selected === undefined ||
+              !current.placements.some((tile) => tile.tile_id === selected)
+            }
+            onClick={() => selected !== undefined && edit({ kind: "remove", tileId: selected })}
+          >
+            {t("editor.return")}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={
+              pending ||
+              exchanging ||
+              (current.placements.length === 0 && selected === undefined && blank === undefined)
+            }
+            onClick={() => edit({ kind: "reset" })}
+          >
+            {t("editor.cancel")}
+          </Button>
+          <Button
+            variant="outline"
+            ref={passButton}
+            disabled={!enabled}
+            onClick={() => setState({ draft: current, confirmPass: true })}
+          >
+            {t("editor.pass")}
+          </Button>
+          <Button
+            variant="outline"
+            ref={exchangeButton}
+            disabled={!enabled || !canExchange}
+            onClick={() => setState({ draft: current, exchange: [] })}
+          >
+            {t("editor.exchange")}
+          </Button>
+          <Button
+            disabled={!enabled || problem !== undefined || awaitingAnalysis || blank !== undefined}
+            onClick={() => void submit("commit")}
+          >
+            {t("editor.commit")}
+          </Button>
+        </div>
+      )}
+      <details className={touch ? "sr-only keyboard-help" : "keyboard-help"}>
+        <summary>{t("command.help")}</summary>
+        <p id={keyboardHelp}>{t("editor.keyboard")}</p>
+        <dl>
+          {boardCommands.map((command) => (
+            <div key={command.key}>
+              <dt>
+                <kbd>{command.key}</kbd>
+              </dt>
+              <dd>{t(command.label)}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>
+              <kbd>Enter / Space</kbd>
+            </dt>
+            <dd>{t("command.place")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>Escape</kbd>
+            </dt>
+            <dd>{t("command.cancel")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>Alt + ← / →</kbd>
+            </dt>
+            <dd>{t("command.rackMove")}</dd>
+          </div>
+        </dl>
+      </details>
+      <div ref={ghost} className="drag-ghost rack-tile" aria-hidden="true" hidden={!draggedLetter}>
+        {draggedLetter !== undefined && (
+          <span className={faceClass(draggedLetter)}>{draggedLetter}</span>
+        )}
+      </div>
     </section>
   );
 }

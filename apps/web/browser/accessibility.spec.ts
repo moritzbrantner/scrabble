@@ -115,6 +115,30 @@ for (const viewport of [
         }
         expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
       }
+      // The rack lies under the board, and choosing a blank's letter moves neither the rack
+      // nor the square being edited out of view.
+      const board = region.getByRole("region", { name: "Placement board", exact: true });
+      const rackBounds = async () => {
+        const [above, below] = [await board.boundingBox(), await rack.boundingBox()];
+        if (above === null || below === null) {
+          throw new Error("Missing board or rack bounds");
+        }
+        expect(below.y).toBeGreaterThanOrEqual(above.y + above.height);
+        expect(below.y + below.height).toBeLessThanOrEqual(viewport.height);
+        return below;
+      };
+      const settled = await rackBounds();
+      if (viewport.height > 568 || viewport.width > viewport.height) {
+        await rack.getByRole("button", { name: /^Blank tile/ }).tap();
+        const target = region.getByRole("button", { name: /^Row 8, column 9: empty,/ });
+        await target.tap();
+        const choices = region.getByRole("group", { name: "Choose blank letter", exact: true });
+        await expect(choices).toBeVisible();
+        expect(await rackBounds()).toEqual(settled);
+        await expect(target).toBeInViewport({ ratio: 1 });
+        await region.dispatchEvent("pointercancel", { pointerType: "touch" });
+        await expect(choices).toHaveCount(0);
+      }
       await expect(page.locator("main.player-phone")).toHaveScreenshot(
         `phone-touch-${viewport.width}x${viewport.height}.png`,
         { animations: "disabled", maxDiffPixelRatio: 0.005 },
@@ -132,14 +156,20 @@ test("keyboard enters the board once, navigates squares, and leaves to turn acti
   await editor(page);
   const region = page.getByRole("region", { name: "Move editor", exact: true });
   const rack = region.getByRole("list", { name: "Your rack", exact: true });
+  // Focus follows the screen from top to bottom: board, rack, turn actions.
+  const center = region.getByRole("button", { name: /^Row 8, column 8: center,/ });
+  await page.keyboard.press("Tab");
+  await expect(center).toBeFocused();
   await page.keyboard.press("Tab");
   const first = rack.getByRole("button").first();
   await expect(first).toBeFocused();
-  await page.keyboard.press("Enter");
   for (let index = 0; index < playing.own_rack.tiles.length; index++) {
     await page.keyboard.press("Tab");
   }
-  const center = region.getByRole("button", { name: /^Row 8, column 8: center,/ });
+  await expect(region.getByRole("button", { name: "Pass turn", exact: true })).toBeFocused();
+  await first.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
   await expect(center).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(region.getByRole("button", { name: /^Row 8, column 9: empty,/ })).toBeFocused();

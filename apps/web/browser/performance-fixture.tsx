@@ -147,7 +147,9 @@ export async function measureWordDraftInteractions(
   try {
     flushSync(() => {
       root.render(
-        <MoveEditor snapshot={snapshot} rules={rules} canAct onTurnAction={async () => {}} />,
+        <div className="phone-play">
+          <MoveEditor snapshot={snapshot} rules={rules} canAct onTurnAction={async () => {}} />
+        </div>,
       );
     });
     const grid = container.querySelector(".phone-board-grid");

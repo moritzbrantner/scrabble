@@ -37,6 +37,7 @@ export function TurnNotifications({
   return (
     <section className="turn-notifications" aria-label={t("push.title")}>
       <Button
+        variant="outline"
         aria-pressed={enabled}
         disabled={!supported || busy || control === undefined}
         onClick={async () => {
