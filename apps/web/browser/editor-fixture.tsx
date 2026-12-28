@@ -16,7 +16,7 @@ export function showEditor(snapshot: PlayerSnapshot, rules: Ruleset) {
     root = createRoot(container);
   }
   root.render(
-    <>
+    <div className="phone-play">
       <h1 className="sr-only">Your move</h1>
       <MoveEditor
         snapshot={snapshot}
@@ -29,6 +29,6 @@ export function showEditor(snapshot: PlayerSnapshot, rules: Ruleset) {
           throw new Error("No transport in the isolated editor fixture");
         }}
       />
-    </>,
+    </div>,
   );
 }

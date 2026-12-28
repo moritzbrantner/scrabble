@@ -4,8 +4,8 @@ Owner decisions: Atlas 2.11 (B, background push) and 2.14 (A, every subscribed a
 
 ## Behaviour
 
-- A joined, non-forfeited player sees **Notify me when it is my turn** on their controller during a playing match. The browser permission prompt only appears after that deliberate press, never on page load. **Stop turn notifications on this device** removes only this device; other devices keep theirs.
-- Unsupported browsers (no service worker, Push API or secure context) and denied permission show an explanation, and play is unaffected. The in-app "It is your turn" status stays the primary indicator. Background delivery depends on the platform. On iOS, Safari only supports web push for a site added to the home screen. Delivery is never promised where the platform does not offer it.
+- A joined, non-forfeited player sees a bell, named **Notify me when it is my turn**, in the header of their controller during a playing match. It is filled while notifications are on; confirmations show briefly and problems stay. The browser permission prompt only appears after that deliberate press, never on page load. **Stop turn notifications on this device** removes only this device; other devices keep theirs.
+- Pressing the bell in an unsupported browser (no service worker, Push API or secure context) or with denied permission shows an explanation, and play is unaffected. The in-app "It is your turn" status stays the primary indicator. Background delivery depends on the platform. On iOS, Safari only supports web push for a site added to the home screen. Delivery is never promised where the platform does not offer it.
 - The shared board is not a player and has no opt-in.
 
 ## Authority and privacy

@@ -1,8 +1,17 @@
 import { Button } from "@moritzbrantner/ui/client";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 
 import { copy, type Copy, type CopyKey } from "./copy";
 import { boardCells, containsCell, hexCellStyle, hexBoardStyle } from "./board-geometry";
+import { useBoardZoom } from "./board-zoom";
 import { draftEvaluation } from "./hex-preview";
 import { MoveAnalysis } from "./MoveAnalysis";
 import { estimateScore } from "./score-estimate";
@@ -136,6 +145,12 @@ export function MoveEditor({
     }
   }, [turnRejection, stale, state.pending, current, snapshot.public]);
   const board = useRef<HTMLDivElement>(null);
+  const abandonDrag = useRef(() => {});
+  const zoom = useBoardZoom(board, {
+    size: rules.board_size,
+    hex: rules.board_shape === "hexagon",
+    onPinch: abandonDrag,
+  });
   const editor = useRef<HTMLElement>(null);
   useEffect(() => {
     if (exchanging) {
@@ -143,14 +158,18 @@ export function MoveEditor({
     }
   }, [exchanging]);
   const exchangeButton = useRef<HTMLButtonElement>(null);
-  const restoreExchangeFocus = useRef(false);
-  useEffect(() => {
-    if (!exchanging && enabled && restoreExchangeFocus.current) {
-      restoreExchangeFocus.current = false;
-      exchangeButton.current?.focus();
-    }
-  }, [exchanging, enabled]);
   const passButton = useRef<HTMLButtonElement>(null);
+  // A confirmation takes the place of the turn actions, so the button that opened it
+  // regains focus only once it is rendered again.
+  const confirmingExchange = exchange !== undefined && enabled;
+  const confirmingPass = !stale && state.confirmPass === true && enabled;
+  const restoreFocus = useRef<RefObject<HTMLButtonElement | null>>(undefined);
+  useEffect(() => {
+    if (!exchanging && !confirmingPass && enabled && restoreFocus.current !== undefined) {
+      restoreFocus.current.current?.focus();
+      restoreFocus.current = undefined;
+    }
+  }, [exchanging, confirmingPass, enabled]);
   const problem = draftProblem(snapshot, rules, current);
   // Active turn: the server's private estimate (Decision 1.55). Waiting: a local,
   // non-authoritative estimate without dictionary hints (Decision 1.54).
@@ -219,6 +238,31 @@ export function MoveEditor({
         center.offsetTop - board.current.clientHeight / 2 + center.offsetHeight / 2;
     }
   }, [snapshot.public.game_id]);
+  // Feedback and scores between the board and the rack take height from the board, never
+  // from the rack or actions. Keep the square being edited in view when that happens.
+  useEffect(() => {
+    const region = board.current;
+    if (region === null) {
+      return;
+    }
+    let height = region.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const previous = height;
+      height = region.clientHeight;
+      const square = region.querySelector<HTMLElement>("[data-square-index][tabindex='0']");
+      if (square === null) {
+        return;
+      }
+      const bottom = square.offsetTop + square.offsetHeight;
+      const wasVisible =
+        square.offsetTop >= region.scrollTop && bottom <= region.scrollTop + previous;
+      if (wasVisible && bottom > region.scrollTop + height) {
+        region.scrollTop = bottom - height;
+      }
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, []);
   function edit(action: DraftAction) {
     if (exchanging || (!editable && action.kind !== "reset")) {
       return;
@@ -233,6 +277,8 @@ export function MoveEditor({
     if (!editable || exchanging) {
       return;
     }
+    // Safari does not focus a tapped button.
+    setFocusSquare(row * rules.board_size + column);
     const placed = current.placements.find(
       (tile) => tile.coordinate.row === row && tile.coordinate.column === column,
     );
@@ -385,15 +431,25 @@ export function MoveEditor({
         `translate(${moved.clientX}px, ${moved.clientY}px) translate(-50%, -50%)`,
       );
     };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      drag.current = undefined;
+    };
+    // A second finger turns the press into a zoom; the tile stays where it was.
+    abandonDrag.current = () => {
+      if (drag.current !== undefined) {
+        stop();
+        setDragging(undefined);
+      }
+    };
     const finish = (ended: globalThis.PointerEvent) => {
       const source = drag.current;
       if (source === undefined || ended.pointerId !== source.pointerId) {
         return;
       }
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      drag.current = undefined;
+      stop();
       if (!source.active) {
         return;
       }
@@ -485,16 +541,27 @@ export function MoveEditor({
       className="move-editor"
       aria-label={t("editor.title")}
       data-input={touch ? "touch" : "pointer"}
-      onPointerCancel={cancelSelection}
+      onPointerCancel={(event) => {
+        // The browser cancels the pointer when it starts scrolling the board. That is
+        // looking around for a square, not giving up the selected tile.
+        const scrolled =
+          event.target instanceof Element &&
+          event.target.closest(".phone-board") !== null &&
+          event.target.closest(".tentative-square") === null;
+        if (!scrolled) {
+          cancelSelection();
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
           if (pending) {
             return;
           }
-          restoreExchangeFocus.current = exchanging;
-          if (state.confirmPass) {
-            passButton.current?.focus();
+          if (exchanging) {
+            restoreFocus.current = exchangeButton;
+          } else if (state.confirmPass) {
+            restoreFocus.current = passButton;
           }
           setState({ draft: current, message: copy("editor.cancelled") });
           editor.current
@@ -503,41 +570,20 @@ export function MoveEditor({
         }
       }}
     >
-      <PlayerRack
-        rack={{ ...snapshot.own_rack, tiles: rackTiles }}
-        rules={rules}
-        canAct={editable}
-        selection={{
-          selected: exchange ?? (selected === undefined ? [] : [selected]),
-          placed: current.placements.map((tile) => tile.tile_id),
-          ...(dragging === undefined ? {} : { dragging }),
-          onPointerDown: (tileId, event) => beginDrag(tileId, "rack", event),
-          onKeyDown: rackKey,
-          onSelect: (tileId) => {
-            if (editable && !suppressClick.current) {
-              setState(
-                exchange === undefined
-                  ? { draft: current, selected: tileId }
-                  : {
-                      draft: current,
-                      exchange: exchange.includes(tileId)
-                        ? exchange.filter((id) => id !== tileId)
-                        : [...exchange, tileId],
-                    },
-              );
-            }
-          },
-        }}
-      />
-      <p role="status" aria-live="polite">
-        {t(feedback)}
-      </p>
       <div
         className="phone-board"
         ref={board}
         role="region"
         tabIndex={editable && !exchanging ? -1 : 0}
         aria-label={t("editor.board")}
+        onKeyDown={(event) => {
+          const factor = { "+": 1.2, "=": 1.2, "-": 1 / 1.2 }[event.key];
+          if (factor === undefined || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+          }
+          event.preventDefault();
+          zoom(factor, event.target instanceof Element ? event.target : event.currentTarget);
+        }}
       >
         <div
           className={`phone-board-grid${rules.board_shape === "hexagon" ? " hex-editor-grid" : ""}`}
@@ -546,8 +592,12 @@ export function MoveEditor({
           aria-describedby={keyboardHelp}
           style={
             rules.board_shape === "hexagon"
-              ? { ...hexBoardStyle(rules.board_size), maxWidth: "none" }
-              : { gridTemplateColumns: `repeat(${rules.board_size}, 44px)` }
+              ? {
+                  ...hexBoardStyle(rules.board_size),
+                  width: `calc(${rules.board_size} * var(--cell))`,
+                  maxWidth: "none",
+                }
+              : { gridTemplateColumns: `repeat(${rules.board_size}, var(--cell))` }
           }
         >
           {boardCells(rules).map(({ row, column, premiumIndex }) => {
@@ -570,15 +620,14 @@ export function MoveEditor({
             if (fixed !== undefined) {
               squareKey = "editor.squareFixed";
             }
-            const reference = `${String.fromCharCode(65 + column)}${row + 1}`;
             const shown = letter ?? (center ? "★" : t(`premiumShort.${premium}`) || "·");
-            // The name ends with the visible reference and face ("Row 8, column 8: empty, H8
-            // TW"), so it contains the visible text (axe label-content-name-mismatch).
+            // The name ends with the visible face ("Row 8, column 8: empty, TW"), so it
+            // contains the visible text (axe label-content-name-mismatch).
             const label = `${t(squareKey, {
               row: row + 1,
               column: column + 1,
               letter: letter ?? "",
-            })}, ${reference} ${shown}`;
+            })}, ${shown}`;
             return (
               <Button
                 key={key}
@@ -614,9 +663,6 @@ export function MoveEditor({
                   }
                 }}
               >
-                <small className="square-reference" aria-hidden="true">
-                  {reference}
-                </small>{" "}
                 <span aria-hidden="true" className={letter && faceClass(letter)}>
                   {shown}
                 </span>
@@ -625,6 +671,9 @@ export function MoveEditor({
           })}
         </div>
       </div>
+      <p role="status" aria-live="polite">
+        {t(feedback)}
+      </p>
       {evaluation?.status === "valid" && (
         <MoveAnalysis
           analysis={evaluation.analysis}
@@ -641,43 +690,7 @@ export function MoveEditor({
           {t(`hex.error.${evaluation.problem}`, { words: evaluation.words.join(", ") })}
         </p>
       )}
-      <details className={touch ? "sr-only keyboard-help" : "keyboard-help"}>
-        <summary>{t("command.help")}</summary>
-        <p id={keyboardHelp}>{t("editor.keyboard")}</p>
-        <dl>
-          {boardCommands.map((command) => (
-            <div key={command.key}>
-              <dt>
-                <kbd>{command.key}</kbd>
-              </dt>
-              <dd>{t(command.label)}</dd>
-            </div>
-          ))}
-          <div>
-            <dt>
-              <kbd>Enter / Space</kbd>
-            </dt>
-            <dd>{t("command.place")}</dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>Escape</kbd>
-            </dt>
-            <dd>{t("command.cancel")}</dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>Alt + ← / →</kbd>
-            </dt>
-            <dd>{t("command.rackMove")}</dd>
-          </div>
-        </dl>
-      </details>
-      <div ref={ghost} className="drag-ghost rack-tile" aria-hidden="true" hidden={!draggedLetter}>
-        {draggedLetter !== undefined && (
-          <span className={faceClass(draggedLetter)}>{draggedLetter}</span>
-        )}
-      </div>
+      {!canExchange && <p>{t("editor.exchangeMinimum", { count: rules.exchange_minimum_bag })}</p>}
       {blank !== undefined && editable && (
         <div className="blank-choices" role="group" aria-label={t("editor.blankTitle")}>
           {rules.tiles.flatMap((tile, index) =>
@@ -717,57 +730,33 @@ export function MoveEditor({
           </Button>
         </div>
       )}
-      <div className="draft-actions">
-        <Button
-          disabled={
-            !editable ||
-            exchanging ||
-            selected === undefined ||
-            !current.placements.some((tile) => tile.tile_id === selected)
-          }
-          onClick={() => selected !== undefined && edit({ kind: "remove", tileId: selected })}
-        >
-          {t("editor.return")}
-        </Button>
-        <Button
-          disabled={
-            pending ||
-            exchanging ||
-            (current.placements.length === 0 && selected === undefined && blank === undefined)
-          }
-          onClick={() => edit({ kind: "reset" })}
-        >
-          {t("editor.cancel")}
-        </Button>
-        <Button
-          disabled={
-            !enabled ||
-            exchanging ||
-            problem !== undefined ||
-            awaitingAnalysis ||
-            blank !== undefined
-          }
-          onClick={() => void submit("commit")}
-        >
-          {t("editor.commit")}
-        </Button>
-        <Button
-          ref={passButton}
-          disabled={!enabled || exchanging}
-          onClick={() => setState({ draft: current, confirmPass: true })}
-        >
-          {t("editor.pass")}
-        </Button>
-        <Button
-          ref={exchangeButton}
-          disabled={!enabled || exchanging || !canExchange}
-          onClick={() => setState({ draft: current, exchange: [] })}
-        >
-          {t("editor.exchange")}
-        </Button>
-      </div>
-      {!canExchange && <p>{t("editor.exchangeMinimum", { count: rules.exchange_minimum_bag })}</p>}
-      {exchange !== undefined && enabled && (
+      <PlayerRack
+        rack={{ ...snapshot.own_rack, tiles: rackTiles }}
+        rules={rules}
+        canAct={editable}
+        selection={{
+          selected: exchange ?? (selected === undefined ? [] : [selected]),
+          placed: current.placements.map((tile) => tile.tile_id),
+          ...(dragging === undefined ? {} : { dragging }),
+          onPointerDown: (tileId, event) => beginDrag(tileId, "rack", event),
+          onKeyDown: rackKey,
+          onSelect: (tileId) => {
+            if (editable && !suppressClick.current) {
+              setState(
+                exchange === undefined
+                  ? { draft: current, selected: tileId }
+                  : {
+                      draft: current,
+                      exchange: exchange.includes(tileId)
+                        ? exchange.filter((id) => id !== tileId)
+                        : [...exchange, tileId],
+                    },
+              );
+            }
+          },
+        }}
+      />
+      {confirmingExchange && (
         <div className="pass-confirmation" role="group" aria-label={t("editor.exchange")}>
           <p>{t("editor.exchangeHelp")}</p>
           <Button
@@ -781,8 +770,9 @@ export function MoveEditor({
             {t("editor.confirmExchange")}
           </Button>
           <Button
+            variant="outline"
             onClick={() => {
-              restoreExchangeFocus.current = true;
+              restoreFocus.current = exchangeButton;
               setState({ draft: current });
             }}
           >
@@ -790,22 +780,115 @@ export function MoveEditor({
           </Button>
         </div>
       )}
-      {!stale && state.confirmPass === true && enabled && (
+      {confirmingPass && (
         <div className="pass-confirmation" role="group" aria-label={t("editor.confirmPass")}>
           <p>{t("editor.passHelp")}</p>
           <Button autoFocus onClick={() => void submit("pass")}>
             {t("editor.confirmPass")}
           </Button>
           <Button
+            variant="outline"
             onClick={() => {
+              restoreFocus.current = passButton;
               setState({ draft: current });
-              passButton.current?.focus();
             }}
           >
             {t("editor.keep")}
           </Button>
         </div>
       )}
+      {!confirmingExchange && !confirmingPass && (
+        <div className="draft-actions">
+          <Button
+            variant="outline"
+            disabled={
+              !editable ||
+              exchanging ||
+              selected === undefined ||
+              !current.placements.some((tile) => tile.tile_id === selected)
+            }
+            onClick={() => selected !== undefined && edit({ kind: "remove", tileId: selected })}
+          >
+            {t("editor.return")}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={
+              pending ||
+              exchanging ||
+              (current.placements.length === 0 && selected === undefined && blank === undefined)
+            }
+            onClick={() => edit({ kind: "reset" })}
+          >
+            {t("editor.cancel")}
+          </Button>
+          <Button
+            variant="outline"
+            ref={passButton}
+            disabled={!enabled}
+            onClick={() => setState({ draft: current, confirmPass: true })}
+          >
+            {t("editor.pass")}
+          </Button>
+          <Button
+            variant="outline"
+            ref={exchangeButton}
+            disabled={!enabled || !canExchange}
+            onClick={() => setState({ draft: current, exchange: [] })}
+          >
+            {t("editor.exchange")}
+          </Button>
+          <Button
+            disabled={!enabled || problem !== undefined || awaitingAnalysis || blank !== undefined}
+            onClick={() => void submit("commit")}
+          >
+            {t("editor.commit")}
+          </Button>
+        </div>
+      )}
+      <details className={touch ? "sr-only keyboard-help" : "keyboard-help"}>
+        <summary>{t("command.help")}</summary>
+        <p id={keyboardHelp}>{t("editor.keyboard")}</p>
+        <dl>
+          {boardCommands.map((command) => (
+            <div key={command.key}>
+              <dt>
+                <kbd>{command.key}</kbd>
+              </dt>
+              <dd>{t(command.label)}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>
+              <kbd>Enter / Space</kbd>
+            </dt>
+            <dd>{t("command.place")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>Escape</kbd>
+            </dt>
+            <dd>{t("command.cancel")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>Alt + ← / →</kbd>
+            </dt>
+            <dd>{t("command.rackMove")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>+ / −</kbd>
+            </dt>
+            <dd>{t("command.zoom")}</dd>
+          </div>
+        </dl>
+      </details>
+      <div ref={ghost} className="drag-ghost rack-tile" aria-hidden="true" hidden={!draggedLetter}>
+        {draggedLetter !== undefined && (
+          <span className={faceClass(draggedLetter)}>{draggedLetter}</span>
+        )}
+      </div>
     </section>
   );
 }

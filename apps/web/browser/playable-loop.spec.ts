@@ -9,6 +9,16 @@ import { touchDrag } from "./drag";
 import { observeSnapshots } from "./pages-observer";
 
 async function phoneVisual(page: Page, name: string) {
+  // Asserted on the built bundle: CSS minification can change which layout rule wins.
+  const board = await page
+    .getByRole("region", { name: "Placement board", exact: true })
+    .boundingBox();
+  const rack = await page.getByRole("list", { name: "Your rack", exact: true }).boundingBox();
+  if (board === null || rack === null) {
+    throw new Error("Missing board or rack bounds");
+  }
+  expect(rack.y).toBeGreaterThanOrEqual(board.y + board.height);
+  expect(rack.y + rack.height).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
   const style = await page.addStyleTag({
     path: fileURLToPath(new URL("./live-phone-visual.css", import.meta.url)),
   });

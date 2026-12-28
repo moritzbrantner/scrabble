@@ -1,15 +1,17 @@
 import { Button } from "@moritzbrantner/ui/client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useCopy } from "./preferences";
 import {
   disableTurnNotifications,
   enableTurnNotifications,
   turnNotificationsEnabled,
-  turnNotificationsSupported,
   type ControlExchange,
   type TurnNotificationResult,
 } from "./turn-notifications";
+
+/** How long "on" and "off" stay visible; the bell keeps showing the state. Problems stay. */
+const CONFIRMATION_MS = 5000;
 
 /** Per-device opt-in; the permission prompt only follows this deliberate button press. */
 export function TurnNotifications({
@@ -22,23 +24,26 @@ export function TurnNotifications({
   control: ControlExchange | undefined;
 }) {
   const { t } = useCopy();
-  const supported = turnNotificationsSupported();
   const [enabled, setEnabled] = useState(() => turnNotificationsEnabled(gameId, playerId));
   const [result, setResult] = useState<TurnNotificationResult>();
   const [busy, setBusy] = useState(false);
-  let message: Parameters<typeof t>[0] = enabled ? "push.enabled" : "push.disabled";
-  if (!supported || result === "unsupported") {
-    message = "push.unsupported";
-  } else if (result === "denied") {
-    message = "push.denied";
-  } else if (result === "failed") {
-    message = "push.failed";
-  }
+  useEffect(() => {
+    if (result !== "enabled" && result !== "disabled") {
+      return;
+    }
+    const timer = setTimeout(() => setResult(undefined), CONFIRMATION_MS);
+    return () => clearTimeout(timer);
+  }, [result]);
+  const label = t(enabled ? "push.disable" : "push.enable");
   return (
     <section className="turn-notifications" aria-label={t("push.title")}>
       <Button
+        variant="outline"
+        size="icon"
+        aria-label={label}
+        title={label}
         aria-pressed={enabled}
-        disabled={!supported || busy || control === undefined}
+        disabled={busy || control === undefined}
         onClick={async () => {
           if (control === undefined) {
             return;
@@ -52,9 +57,29 @@ export function TurnNotifications({
           setBusy(false);
         }}
       >
-        {t(enabled ? "push.disable" : "push.enable")}
+        <BellIcon on={enabled} />
       </Button>
-      <p role="status">{t(message)}</p>
+      <p role="status">{result !== undefined && t(`push.${result}`)}</p>
     </section>
+  );
+}
+
+function BellIcon({ on }: { on: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" fill={on ? "currentColor" : "none"} />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
   );
 }
