@@ -11,6 +11,7 @@ import {
 
 import { copy, type Copy, type CopyKey } from "./copy";
 import { boardCells, containsCell, hexCellStyle, hexBoardStyle } from "./board-geometry";
+import { useBoardZoom } from "./board-zoom";
 import { draftEvaluation } from "./hex-preview";
 import { MoveAnalysis } from "./MoveAnalysis";
 import { estimateScore } from "./score-estimate";
@@ -144,6 +145,12 @@ export function MoveEditor({
     }
   }, [turnRejection, stale, state.pending, current, snapshot.public]);
   const board = useRef<HTMLDivElement>(null);
+  const abandonDrag = useRef(() => {});
+  const zoom = useBoardZoom(board, {
+    size: rules.board_size,
+    hex: rules.board_shape === "hexagon",
+    onPinch: abandonDrag,
+  });
   const editor = useRef<HTMLElement>(null);
   useEffect(() => {
     if (exchanging) {
@@ -424,15 +431,25 @@ export function MoveEditor({
         `translate(${moved.clientX}px, ${moved.clientY}px) translate(-50%, -50%)`,
       );
     };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      drag.current = undefined;
+    };
+    // A second finger turns the press into a zoom; the tile stays where it was.
+    abandonDrag.current = () => {
+      if (drag.current !== undefined) {
+        stop();
+        setDragging(undefined);
+      }
+    };
     const finish = (ended: globalThis.PointerEvent) => {
       const source = drag.current;
       if (source === undefined || ended.pointerId !== source.pointerId) {
         return;
       }
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      drag.current = undefined;
+      stop();
       if (!source.active) {
         return;
       }
@@ -524,7 +541,17 @@ export function MoveEditor({
       className="move-editor"
       aria-label={t("editor.title")}
       data-input={touch ? "touch" : "pointer"}
-      onPointerCancel={cancelSelection}
+      onPointerCancel={(event) => {
+        // The browser cancels the pointer when it starts scrolling the board. That is
+        // looking around for a square, not giving up the selected tile.
+        const scrolled =
+          event.target instanceof Element &&
+          event.target.closest(".phone-board") !== null &&
+          event.target.closest(".tentative-square") === null;
+        if (!scrolled) {
+          cancelSelection();
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -549,6 +576,14 @@ export function MoveEditor({
         role="region"
         tabIndex={editable && !exchanging ? -1 : 0}
         aria-label={t("editor.board")}
+        onKeyDown={(event) => {
+          const factor = { "+": 1.2, "=": 1.2, "-": 1 / 1.2 }[event.key];
+          if (factor === undefined || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+          }
+          event.preventDefault();
+          zoom(factor, event.target instanceof Element ? event.target : event.currentTarget);
+        }}
       >
         <div
           className={`phone-board-grid${rules.board_shape === "hexagon" ? " hex-editor-grid" : ""}`}
@@ -557,8 +592,12 @@ export function MoveEditor({
           aria-describedby={keyboardHelp}
           style={
             rules.board_shape === "hexagon"
-              ? { ...hexBoardStyle(rules.board_size), maxWidth: "none" }
-              : { gridTemplateColumns: `repeat(${rules.board_size}, 44px)` }
+              ? {
+                  ...hexBoardStyle(rules.board_size),
+                  width: `calc(${rules.board_size} * var(--cell))`,
+                  maxWidth: "none",
+                }
+              : { gridTemplateColumns: `repeat(${rules.board_size}, var(--cell))` }
           }
         >
           {boardCells(rules).map(({ row, column, premiumIndex }) => {
@@ -581,15 +620,14 @@ export function MoveEditor({
             if (fixed !== undefined) {
               squareKey = "editor.squareFixed";
             }
-            const reference = `${String.fromCharCode(65 + column)}${row + 1}`;
             const shown = letter ?? (center ? "★" : t(`premiumShort.${premium}`) || "·");
-            // The name ends with the visible reference and face ("Row 8, column 8: empty, H8
-            // TW"), so it contains the visible text (axe label-content-name-mismatch).
+            // The name ends with the visible face ("Row 8, column 8: empty, TW"), so it
+            // contains the visible text (axe label-content-name-mismatch).
             const label = `${t(squareKey, {
               row: row + 1,
               column: column + 1,
               letter: letter ?? "",
-            })}, ${reference} ${shown}`;
+            })}, ${shown}`;
             return (
               <Button
                 key={key}
@@ -625,9 +663,6 @@ export function MoveEditor({
                   }
                 }}
               >
-                <small className="square-reference" aria-hidden="true">
-                  {reference}
-                </small>{" "}
                 <span aria-hidden="true" className={letter && faceClass(letter)}>
                   {shown}
                 </span>
@@ -840,6 +875,12 @@ export function MoveEditor({
               <kbd>Alt + ← / →</kbd>
             </dt>
             <dd>{t("command.rackMove")}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>+ / −</kbd>
+            </dt>
+            <dd>{t("command.zoom")}</dd>
           </div>
         </dl>
       </details>

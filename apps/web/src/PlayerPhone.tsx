@@ -399,6 +399,27 @@ export function PlayerPhone({
           <h1>
             {state.kind === "joined" ? (own?.display_name ?? t("app.player")) : t("join.title")}
           </h1>
+          {snapshot !== undefined &&
+            own !== undefined &&
+            phase?.kind === "playing" &&
+            !own.forfeited &&
+            state.kind === "joined" && (
+              <TurnNotifications
+                gameId={snapshot.public.game_id}
+                playerId={snapshot.own_rack.player_id}
+                control={
+                  connection.kind === "connected"
+                    ? async (payload) => {
+                        const client = activeClient.current;
+                        if (client === undefined) {
+                          throw new Error("Not connected");
+                        }
+                        return client.control(payload);
+                      }
+                    : undefined
+                }
+              />
+            )}
           {own !== undefined && phase?.kind !== "lobby" && (
             <Button
               variant="outline"
@@ -599,30 +620,12 @@ export function PlayerPhone({
           </>
         )}
       </div>
-      {snapshot !== undefined && own !== undefined && phase?.kind !== "lobby" && (
-        <>
-          {phase?.kind === "playing" && !own.forfeited && state.kind === "joined" && (
-            <TurnNotifications
-              gameId={snapshot.public.game_id}
-              playerId={snapshot.own_rack.player_id}
-              control={
-                connection.kind === "connected"
-                  ? async (payload) => {
-                      const client = activeClient.current;
-                      if (client === undefined) {
-                        throw new Error("Not connected");
-                      }
-                      return client.control(payload);
-                    }
-                  : undefined
-              }
-            />
-          )}
-          {(rules.board_shape === "hexagon" || snapshot.public.clock !== undefined) && (
-            <TurnHistory snapshot={snapshot.public} />
-          )}
-        </>
-      )}
+      {snapshot !== undefined &&
+        own !== undefined &&
+        phase?.kind !== "lobby" &&
+        (rules.board_shape === "hexagon" || snapshot.public.clock !== undefined) && (
+          <TurnHistory snapshot={snapshot.public} />
+        )}
     </main>
   );
 }

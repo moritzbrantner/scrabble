@@ -125,6 +125,12 @@ test("an opted-in player gets one encrypted turn push after closing the tab; oth
 
     // Ada deliberately opts in; Lin does not. Nothing is sent for a turn already under way.
     const toggle = ada.getByRole("button", { name: "Notify me when it is my turn", exact: true });
+    // The opt-in sits in the header, above the board.
+    const bell = await toggle.boundingBox();
+    const placement = await ada
+      .getByRole("region", { name: "Placement board", exact: true })
+      .boundingBox();
+    expect((bell?.y ?? Infinity) + (bell?.height ?? 0)).toBeLessThanOrEqual(placement?.y ?? 0);
     await toggle.click();
     await expect(
       ada.getByText("Turn notifications are on for this device.", { exact: true }),

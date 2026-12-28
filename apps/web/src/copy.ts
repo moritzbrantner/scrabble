@@ -292,6 +292,7 @@ export const en = {
   "command.place": "Select a tile or place it on the focused square",
   "command.cancel": "Cancel selection or confirmation",
   "command.rackMove": "Move the focused rack tile left or right",
+  "command.zoom": "Zoom the board in or out",
   "editor.keyboard":
     "Arrow keys choose a square. Enter or Space places the selected tile. Escape cancels selection.",
   "editor.blankTitle": "Choose blank letter",
@@ -868,6 +869,7 @@ const de: Record<CopyKey, string> = {
   "command.place": "Stein wählen oder auf das fokussierte Feld legen",
   "command.cancel": "Auswahl oder Bestätigung abbrechen",
   "command.rackMove": "Fokussierten Stein in der Ablage nach links oder rechts verschieben",
+  "command.zoom": "Spielfeld vergrößern oder verkleinern",
   "editor.keyboard":
     "Pfeiltasten wählen ein Feld. Eingabe oder Leertaste legt den ausgewählten Stein. Escape beendet die Auswahl.",
   "editor.blankTitle": "Buchstaben für Blanko wählen",
@@ -1441,6 +1443,7 @@ const es: Record<CopyKey, string> = {
   "command.place": "Elegir una ficha o colocarla en la casilla enfocada",
   "command.cancel": "Cancelar selección o confirmación",
   "command.rackMove": "Mover la ficha enfocada del atril a la izquierda o la derecha",
+  "command.zoom": "Acercar o alejar el tablero",
   "editor.keyboard":
     "Las flechas eligen una casilla. Intro o Espacio coloca la ficha seleccionada. Escape cancela la selección.",
   "editor.blankTitle": "Elige la letra del comodín",
