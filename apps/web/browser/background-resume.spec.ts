@@ -142,6 +142,8 @@ test("background interruptions resume creation, board and phone without a new ga
       await visibility(client, "visible");
       await expect(client.getByText(`Connected · Player ${player}`, { exact: true })).toBeVisible();
     }
+    await expect(rack).toBeHidden();
+    await ada.getByRole("button", { name: "Show rack", exact: true }).click();
     expect(await rack.innerText()).toBe(tiles);
 
     // Back from a freeze to a session the network silently dropped: recycled, same identity.
@@ -153,6 +155,8 @@ test("background interruptions resume creation, board and phone without a new ga
       .poll(() => ada.evaluate(() => Number(document.documentElement.dataset.connections)))
       .toBe(before + 1);
     await expect(ada.getByText("Connected · Player 2", { exact: true })).toBeVisible();
+    await expect(rack).toBeHidden();
+    await ada.getByRole("button", { name: "Show rack", exact: true }).click();
     expect(await rack.innerText()).toBe(tiles);
     await expect(ada.getByRole("button", { name: "Join game", exact: true })).toHaveCount(0);
   } finally {

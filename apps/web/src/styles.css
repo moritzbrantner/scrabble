@@ -184,6 +184,23 @@ body {
   margin: 1rem auto;
   padding: 1rem;
 }
+.phone-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.player-phone .phone-identity button {
+  touch-action: manipulation;
+  flex-shrink: 0;
+  margin: 0;
+}
+.rack-cover {
+  padding: 2rem 1rem;
+  border: 1px dashed currentColor;
+  border-radius: 0.5rem;
+  text-align: center;
+}
 .player-phone form {
   display: grid;
   gap: 1rem;
@@ -492,6 +509,10 @@ body {
    routes (shared board, creation) and narrower landscapes keep it in flow, so it can
    never cover their content. */
 @media (orientation: landscape) and (max-height: 32rem) and (min-width: 44rem) {
+  .phone-identity {
+    max-width: 50%;
+    justify-content: flex-start;
+  }
   :root:has(main.player-phone) .app-preferences {
     position: absolute;
     top: 0;
