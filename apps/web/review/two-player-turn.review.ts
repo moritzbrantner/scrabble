@@ -75,6 +75,14 @@ test("two-player-turn", async ({ page, browser }, testInfo) => {
     expect(linState()?.own_preview).toBeUndefined();
     await expect(page.locator(".tentative-tile, .tentative-square")).toHaveCount(0);
 
+    await ada.page.getByRole("button", { name: "Hide rack", exact: true }).click();
+    await expect(adaEditor).toBeHidden();
+    await expect(adaRack).toBeHidden();
+    await ada.page.screenshot({ path: testInfo.outputPath("covered.png") });
+    await ada.page.getByRole("button", { name: "Show rack", exact: true }).click();
+    await expect(adaEditor.locator(".tentative-square")).toHaveCount(2);
+    await expect(adaEditor.getByRole("button", { name: "Commit move", exact: true })).toBeEnabled();
+
     for (const [name, view] of [
       ["board", page],
       ["ada", ada.page],
@@ -89,6 +97,19 @@ test("two-player-turn", async ({ page, browser }, testInfo) => {
         "Review ready: shared board, Ada and Lin are live. Play on in any window; resume or close the Playwright Inspector to finish and clean up.",
       );
       await page.pause();
+    } else {
+      await adaEditor.getByRole("button", { name: "Commit move", exact: true }).click();
+      await expect
+        .poll(() =>
+          boardState()
+            ?.public.board.map((tile) => tile.letter)
+            .join(""),
+        )
+        .toBe("AT");
+      await expect(lin.page.locator(".committed-square")).toHaveCount(2);
+      await expect(lin.page.getByText("It is your turn.", { exact: true })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("committed.png"), fullPage: true });
+      await lin.page.screenshot({ path: testInfo.outputPath("next.png"), fullPage: true });
     }
   } finally {
     await ada.context.close();

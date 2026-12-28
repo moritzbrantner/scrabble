@@ -24,6 +24,7 @@
     "fixtures:generate": "cargo run -q -p scrabble-game --example public_fixtures --locked"
   },
   "dependencies": {
+    "@moritzbrantner/phone-controller": "github:moritzbrantner/phone-controller#e94a89a01844620a20b7527dab57f438d3d62880",
     "@moritzbrantner/ui": "^1.1.0",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",

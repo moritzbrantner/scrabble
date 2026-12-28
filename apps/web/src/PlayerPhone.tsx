@@ -1,5 +1,6 @@
+import { privateDisplay } from "@moritzbrantner/phone-controller/private-display";
 import { Button, Input } from "@moritzbrantner/ui/client";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 
 import { ConnectionStatus } from "./ConnectionStatus";
 import { copy, type Copy } from "./copy";
@@ -78,6 +79,13 @@ export function PlayerPhone({
 }) {
   const { t, number } = useCopy();
   const route = matchUrl(endpoint, matchId).href;
+  const [privacy] = useState(() => {
+    const display = privateDisplay();
+    return { ...display, subscribe: (listener: () => void) => display.subscribe(listener) };
+  });
+  const covered = useSyncExternalStore(privacy.subscribe, privacy.covered, privacy.covered);
+  const touchPress = useRef(false);
+  const togglePrivacy = () => (covered ? privacy.reveal() : privacy.cover());
   const [name, setName] = useState(initialName ?? "");
   const [state, setState] = useState<State>({ kind: "entry" });
   const [intent, setIntent] = useState<Intent>();
@@ -386,7 +394,40 @@ export function PlayerPhone({
     phase.active_player === snapshot?.own_rack.player_id;
   return (
     <main className="player-phone">
-      <h1>{state.kind === "joined" ? (own?.display_name ?? t("app.player")) : t("join.title")}</h1>
+      <div className="phone-identity">
+        <h1>
+          {state.kind === "joined" ? (own?.display_name ?? t("app.player")) : t("join.title")}
+        </h1>
+        {own !== undefined && phase?.kind !== "lobby" && (
+          <Button
+            aria-controls="private-play"
+            aria-expanded={!covered}
+            onPointerDown={(event) => {
+              if (event.isPrimary) {
+                touchPress.current = event.pointerType === "touch";
+              }
+            }}
+            onPointerUp={(event) => {
+              // A tile drag can suppress the following synthetic click. Handle a
+              // touch release inside the button once, even if a click follows.
+              if (!event.isPrimary || event.pointerType !== "touch") {
+                return;
+              }
+              const hit = document.elementFromPoint(event.clientX, event.clientY);
+              if (event.currentTarget.contains(hit)) {
+                togglePrivacy();
+              }
+            }}
+            onClick={(event) => {
+              if (event.detail === 0 || !touchPress.current) {
+                togglePrivacy();
+              }
+            }}
+          >
+            {t(covered ? "phone.reveal" : "phone.cover")}
+          </Button>
+        )}
+      </div>
       {state.kind === "entry" && state.message !== undefined && (
         <p role="alert">{t(state.message)}</p>
       )}
@@ -445,7 +486,7 @@ export function PlayerPhone({
           {phase?.kind === "finished" && (
             <>
               <p>{t("phone.finished")}</p>
-              <p>{rackSummary}</p>
+              {!covered && <p>{rackSummary}</p>}
               {rematch !== undefined && onFollowRematch !== undefined && own !== undefined && (
                 <Button onClick={() => onFollowRematch(rematch, own.display_name)}>
                   {t("rematch.join")}
@@ -455,67 +496,74 @@ export function PlayerPhone({
           )}
           {own !== undefined && phase?.kind !== "lobby" && (
             <>
-              {phase?.kind === "playing" && !own.forfeited ? (
-                <MoveEditor
-                  snapshot={snapshot}
-                  rules={rules}
-                  canAct={canAct}
-                  canPrepare={state.kind === "joined" && connection.kind === "connected"}
-                  persistKey={premoveKey(snapshot)}
-                  {...(turnRejection === undefined ? {} : { turnRejection })}
-                  onPreview={async (placements) => {
-                    const client = activeClient.current;
-                    if (
-                      !canAct ||
-                      client === undefined ||
-                      snapshot.public.phase.kind !== "playing"
-                    ) {
-                      return;
-                    }
-                    const turn = snapshot.public.phase.turn;
-                    await client.sendCommand((sequence, authenticated) =>
-                      encodeGameCommand({
-                        version: 1,
-                        game_id: snapshot.public.game_id,
-                        player_id: authenticated,
-                        sequence,
-                        expected_turn: turn,
-                        command: { kind: "preview", placements },
-                      }),
-                    );
-                  }}
-                  onTurnAction={async (command) => {
-                    const client = activeClient.current;
-                    if (
-                      !canAct ||
-                      client === undefined ||
-                      snapshot.public.phase.kind !== "playing"
-                    ) {
-                      throw new Error("Turn action cannot be sent");
-                    }
-                    const turn = snapshot.public.phase.turn;
-                    setTurnRejection(undefined);
-                    await client.sendCommand((sequence, authenticated) => {
-                      submittedAction.current = {
-                        gameId: snapshot.public.game_id,
-                        turn,
-                        sequence,
-                        kind: command.kind,
-                      };
-                      return encodeGameCommand({
-                        version: 1,
-                        game_id: snapshot.public.game_id,
-                        player_id: authenticated,
-                        sequence,
-                        expected_turn: turn,
-                        command,
-                      });
-                    });
-                  }}
-                />
-              ) : (
-                <PlayerRack rack={snapshot.own_rack} rules={rules} canAct={false} />
+              {covered && (
+                <p className="rack-cover" role="status">
+                  {t("phone.covered")}
+                </p>
               )}
+              <div id="private-play" hidden={covered} inert={covered}>
+                {phase?.kind === "playing" && !own.forfeited ? (
+                  <MoveEditor
+                    snapshot={snapshot}
+                    rules={rules}
+                    canAct={canAct}
+                    canPrepare={state.kind === "joined" && connection.kind === "connected"}
+                    persistKey={premoveKey(snapshot)}
+                    {...(turnRejection === undefined ? {} : { turnRejection })}
+                    onPreview={async (placements) => {
+                      const client = activeClient.current;
+                      if (
+                        !canAct ||
+                        client === undefined ||
+                        snapshot.public.phase.kind !== "playing"
+                      ) {
+                        return;
+                      }
+                      const turn = snapshot.public.phase.turn;
+                      await client.sendCommand((sequence, authenticated) =>
+                        encodeGameCommand({
+                          version: 1,
+                          game_id: snapshot.public.game_id,
+                          player_id: authenticated,
+                          sequence,
+                          expected_turn: turn,
+                          command: { kind: "preview", placements },
+                        }),
+                      );
+                    }}
+                    onTurnAction={async (command) => {
+                      const client = activeClient.current;
+                      if (
+                        !canAct ||
+                        client === undefined ||
+                        snapshot.public.phase.kind !== "playing"
+                      ) {
+                        throw new Error("Turn action cannot be sent");
+                      }
+                      const turn = snapshot.public.phase.turn;
+                      setTurnRejection(undefined);
+                      await client.sendCommand((sequence, authenticated) => {
+                        submittedAction.current = {
+                          gameId: snapshot.public.game_id,
+                          turn,
+                          sequence,
+                          kind: command.kind,
+                        };
+                        return encodeGameCommand({
+                          version: 1,
+                          game_id: snapshot.public.game_id,
+                          player_id: authenticated,
+                          sequence,
+                          expected_turn: turn,
+                          command,
+                        });
+                      });
+                    }}
+                  />
+                ) : (
+                  <PlayerRack rack={snapshot.own_rack} rules={rules} canAct={false} />
+                )}
+              </div>
               {phase?.kind === "playing" && !own.forfeited && state.kind === "joined" && (
                 <TurnNotifications
                   gameId={snapshot.public.game_id}

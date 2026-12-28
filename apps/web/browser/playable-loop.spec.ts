@@ -206,6 +206,12 @@ test("built Pages client plays consecutive turns through isolated phones", async
     }
     await expect.poll(() => firstState()?.own_preview?.tiles.length).toBe(2);
     await expect(page.locator(".tentative-tile, .tentative-square")).toHaveCount(0);
+    await first.getByRole("button", { name: "Hide rack", exact: true }).tap();
+    await expect(openingEditor).toBeHidden();
+    await expect(first.getByRole("list", { name: "Your rack", exact: true })).toBeHidden();
+    await expect(first.getByRole("list", { name: "Players and scores" })).toBeVisible();
+    await first.getByRole("button", { name: "Show rack", exact: true }).tap();
+    await expect(openingEditor.locator(".tentative-square")).toHaveCount(2);
     await commitWithKeyboard(first);
     await converge("1", "TA", [4, 0], 84);
     await expect(second.getByRole("list", { name: "Your rack", exact: true })).toHaveAttribute(
@@ -217,6 +223,10 @@ test("built Pages client plays consecutive turns through isolated phones", async
       "touch",
     );
     await phoneVisual(second, "phone-live-landscape.png");
+    // Landscape preferences float alongside the heading. The privacy button must stay reachable.
+    await second.getByRole("button", { name: "Hide rack", exact: true }).tap();
+    await expect(second.getByRole("region", { name: "Move editor" })).toBeHidden();
+    await second.getByRole("button", { name: "Show rack", exact: true }).tap();
     await expect(second.getByRole("region", { name: "Move editor", exact: true })).toHaveAttribute(
       "data-input",
       "touch",
