@@ -41,7 +41,7 @@ existing connection can actually retry; a public URL cannot recover ownership.
 `view=board` without a match is the launcher creation route and requires a valid
 `launch=moenarch` and `session` pair as described in [launch links](moenarch-launch.md).
 It is not a standalone creation shortcut. Canonical match links, including
-same-tab Return to board, continue to use the tab's existing board capability
+the same-tab Board switch, continue to use the tab's existing board capability
 without requiring launch context. The parameter remains named `view`.
 
 Board recovery, invalid/unavailable invites, unrecognized views and failed share

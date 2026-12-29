@@ -68,6 +68,7 @@ export function PlayerPhone({
   certificateHash,
   initialName,
   onFollowRematch,
+  hosting = false,
 }: {
   endpoint: string;
   api: string;
@@ -76,6 +77,8 @@ export function PlayerPhone({
   /** A rematch follow joins under the previous display name without retyping it (#33). */
   initialName?: string;
   onFollowRematch?: (join: JoinInformation, name: string) => void;
+  /** This tab also holds the match's board, where the match is started. */
+  hosting?: boolean;
 }) {
   const { t, number } = useCopy();
   const route = matchUrl(endpoint, matchId).href;
@@ -84,6 +87,9 @@ export function PlayerPhone({
     return { ...display, subscribe: (listener: () => void) => display.subscribe(listener) };
   });
   const covered = useSyncExternalStore(privacy.subscribe, privacy.covered, privacy.covered);
+  const [whole, setWhole] = useState(false);
+  const toggleWhole = useRef(() => {});
+  const [wholeBoard] = useState({ toggle: toggleWhole, onChange: setWhole });
   const touchPress = useRef(false);
   const togglePrivacy = () => (covered ? privacy.reveal() : privacy.cover());
   const [name, setName] = useState(initialName ?? "");
@@ -420,6 +426,18 @@ export function PlayerPhone({
                 }
               />
             )}
+          {own !== undefined && phase?.kind === "playing" && !own.forfeited && !covered && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={t("editor.whole")}
+              title={t("editor.whole")}
+              aria-pressed={whole}
+              onClick={() => wholeBoard.toggle.current()}
+            >
+              <WholeBoardIcon whole={whole} />
+            </Button>
+          )}
           {own !== undefined && phase?.kind !== "lobby" && (
             <Button
               variant="outline"
@@ -507,7 +525,7 @@ export function PlayerPhone({
               snapshot={snapshot.public}
               {...(clockObservation === undefined ? {} : { observation: clockObservation })}
             />
-            {phase?.kind === "lobby" && <p>{t("phone.waitHost")}</p>}
+            {phase?.kind === "lobby" && <p>{t(hosting ? "phone.hosting" : "phone.waitHost")}</p>}
             {own?.forfeited && <p role="status">{t("clock.eliminated")}</p>}
             {phase?.kind === "finished" && (
               <>
@@ -560,6 +578,7 @@ export function PlayerPhone({
                       canAct={canAct}
                       canPrepare={state.kind === "joined" && connection.kind === "connected"}
                       persistKey={premoveKey(snapshot)}
+                      wholeBoard={wholeBoard}
                       {...(turnRejection === undefined ? {} : { turnRejection })}
                       onPreview={async (placements) => {
                         const client = activeClient.current;
@@ -627,5 +646,31 @@ export function PlayerPhone({
           <TurnHistory snapshot={snapshot.public} />
         )}
     </main>
+  );
+}
+
+/** Arrows pointing out to the corners, or back in once the whole board shows. */
+function WholeBoardIcon({ whole }: { whole: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path
+        d={
+          whole
+            ? "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"
+            : "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
+        }
+      />
+    </svg>
   );
 }

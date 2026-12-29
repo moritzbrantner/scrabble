@@ -55,7 +55,11 @@ export function SameTabJoin({
     return () => controller.abort();
   }, [endpoint, api, matchId, attempt]);
   if (state.kind === "ready") {
-    return <a href={state.href}>{t("invite.sameTab")}</a>;
+    return (
+      <a className="board-join" href={state.href}>
+        {t("invite.sameTab")}
+      </a>
+    );
   }
   if (state.kind === "checking") {
     return <p role="status">{t("join.checking")}</p>;

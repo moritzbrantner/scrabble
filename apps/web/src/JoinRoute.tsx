@@ -1,13 +1,12 @@
 import { Button } from "@moritzbrantner/ui/client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { NewGameLink } from "./NewGameLink";
 import { copy, type Copy } from "./copy";
 import { JoinError, lookupGame } from "./create-game";
 import { playerInviteUrl, validInviteId } from "./player-invite";
 import { PlayerPhone } from "./PlayerPhone";
-import { matchUrl } from "./transport/browser-match";
-import { readBoardClaim, readBoardSession } from "./transport/resume-capability";
+import { holdsBoard, TableNav } from "./TableNav";
 import { useCopy } from "./preferences";
 
 type State = { kind: "checking" | "ready" } | { kind: "failed"; message: Copy };
@@ -29,29 +28,10 @@ export function JoinRoute({
   });
   const [state, setState] = useState<State>({ kind: "checking" });
   const [attempt, setAttempt] = useState(0);
-  // Merely opening a public board URL never grants the return/host capability.
-  const [boardHref] = useState(() => {
-    if (endpoint === undefined || !validInviteId(invitedMatchId)) {
-      return undefined;
-    }
-    try {
-      const route = matchUrl(endpoint, invitedMatchId).href;
-      if (readBoardSession(route) === undefined && readBoardClaim(route) === undefined) {
-        return undefined;
-      }
-      const url = playerInviteUrl(
-        new URL(window.location.href),
-        invitedMatchId,
-        Boolean(import.meta.env.DEV),
-        import.meta.env.BASE_URL,
-      );
-      url.searchParams.set("view", "board");
-      return url.href;
-    } catch {
-      // Unreadable private storage must not prevent the independent player join flow.
-      return undefined;
-    }
-  });
+  const hosting = useMemo(
+    () => endpoint !== undefined && validInviteId(matchId) && holdsBoard(endpoint, matchId),
+    [endpoint, matchId],
+  );
   useEffect(() => {
     const controller = new AbortController();
     if (!validInviteId(matchId)) {
@@ -87,11 +67,10 @@ export function JoinRoute({
   if (state.kind === "ready" && endpoint !== undefined && api !== undefined) {
     return (
       <>
-        {boardHref !== undefined && matchId === invitedMatchId && (
-          <a href={boardHref}>{t("invite.returnBoard")}</a>
-        )}
+        {hosting && <TableNav matchId={matchId} view="player" />}
         <PlayerPhone
           key={matchId}
+          hosting={hosting}
           {...(name === undefined ? {} : { initialName: name })}
           onFollowRematch={(join, previousName) => {
             // Rebuild from the invite whitelist so no other query field follows the player.
