@@ -8,6 +8,7 @@ use scrabble_game::identity::GameId;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Mutex;
@@ -55,7 +56,7 @@ impl CreateGame {
         Ok(())
     }
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConfiguredGame {
     pub version: u8,
@@ -111,7 +112,7 @@ impl From<GameOperationError> for ConfiguredError {
     }
 }
 /// A shared board's request to follow its finished match with a fresh one (#33).
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRematch {
     pub version: u8,
@@ -187,6 +188,23 @@ pub fn unix_seconds() -> Result<u64, GameOperationError> {
         .map_err(|_| GameOperationError::Internal)
 }
 
+/// Runs one change to the hosted games in a task of its own, which the request only awaits.
+/// The API drops a request at its timeout and when its client disconnects. The change then
+/// still runs to its end, instead of stopping between two of its steps: between storing a
+/// configuration and placing its match, or between retiring a match and removing its
+/// configuration (#290). Only the answer is lost.
+async fn to_completion<T, E>(
+    change: impl Future<Output = Result<T, E>> + Send + 'static,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<GameOperationError> + Send + 'static,
+{
+    tokio::spawn(change)
+        .await
+        .unwrap_or_else(|_| Err(GameOperationError::Internal.into()))
+}
+
 pub struct Games {
     host: LiveMatchHost<ScrabbleSimulation>,
     factory: MatchFactory,
@@ -221,12 +239,11 @@ impl Games {
         }
     }
     pub async fn create(
-        &self,
+        self: &Arc<Self>,
         request: &CreateGame,
         now: u64,
     ) -> Result<JoinInformation, GameOperationError> {
         request.validate(now)?;
-        let _creation = self.creation.lock().await;
         let id = match request.version {
             1 => self
                 .factory
@@ -237,7 +254,12 @@ impl Games {
             _ => return Err(GameOperationError::InvalidRequest),
         }
         .map_err(|_| GameOperationError::Internal)?;
-        self.place_created(&id, request.requested_at, now).await
+        let (games, requested_at) = (Arc::clone(self), request.requested_at);
+        to_completion(async move {
+            let _creation = games.creation.lock().await;
+            games.place_created(&id, requested_at, now).await
+        })
+        .await
     }
     /// Runs one guest board-layout library operation off the async executor (#101).
     pub async fn with_layouts<T: Send + 'static>(
@@ -280,7 +302,7 @@ impl Games {
         self.factory.catalog()
     }
     pub async fn create_configured(
-        &self,
+        self: &Arc<Self>,
         request: &CreateConfiguredGame,
         now: u64,
     ) -> Result<JoinInformation, ConfiguredError> {
@@ -296,6 +318,16 @@ impl Games {
             requested_at: request.requested_at,
         }
         .validate(now)?;
+        let (games, request) = (Arc::clone(self), request.clone());
+        to_completion(async move { games.place_configured(&request, now).await }).await
+    }
+    /// Stores the configuration of a validated request and places its match, or leaves
+    /// neither behind.
+    async fn place_configured(
+        &self,
+        request: &CreateConfiguredGame,
+        now: u64,
+    ) -> Result<JoinInformation, ConfiguredError> {
         let _creation = self.creation.lock().await;
         let id = self
             .factory
@@ -422,12 +454,22 @@ impl Games {
     /// Starts (or idempotently confirms) the one rematch of a finished board match. Nothing is
     /// submitted to the finished runtime; the link lives only in this registry.
     pub async fn rematch(
-        &self,
+        self: &Arc<Self>,
         finished: &MatchId,
         request: &CreateRematch,
         now: u64,
     ) -> Result<JoinInformation, GameOperationError> {
         request.validate(now)?;
+        let (games, finished, request) = (Arc::clone(self), finished.clone(), request.clone());
+        to_completion(async move { games.place_rematch(&finished, &request, now).await }).await
+    }
+    /// Places the rematch of a validated request and records its link.
+    async fn place_rematch(
+        &self,
+        finished: &MatchId,
+        request: &CreateRematch,
+        now: u64,
+    ) -> Result<JoinInformation, GameOperationError> {
         let _creation = self.creation.lock().await;
         if !self.host.is_serving() {
             return Err(GameOperationError::NotServing);
@@ -591,13 +633,21 @@ impl Games {
         })
     }
     /// Explicit retirement (`DELETE`): only lifetime-expired or finished-and-retained games.
-    pub async fn retire(&self, id: &MatchId, now: u64) -> Result<(), GameOperationError> {
-        // Serialized with creation so a racing rematch cannot link a match retired meanwhile.
-        let _creation = self.creation.lock().await;
-        if !self.observe(id, now).await?.due {
-            return Err(GameOperationError::NotRetirable);
-        }
-        self.retire_locked(id, false).await
+    pub async fn retire(
+        self: &Arc<Self>,
+        id: &MatchId,
+        now: u64,
+    ) -> Result<(), GameOperationError> {
+        let (games, id) = (Arc::clone(self), id.clone());
+        to_completion(async move {
+            // Serialized with creation so a racing rematch cannot link a match retired meanwhile.
+            let _creation = games.creation.lock().await;
+            if !games.observe(&id, now).await?.due {
+                return Err(GameOperationError::NotRetirable);
+            }
+            games.retire_locked(&id, false).await
+        })
+        .await
     }
     /// Lifecycle decode for the sweeper: hard expiry/finished grace, phase and seated players.
     async fn observe(&self, id: &MatchId, now: u64) -> Result<Observation, GameOperationError> {
@@ -738,7 +788,6 @@ struct Observation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     #[tokio::test]
     async fn lifetime_retirement_fences_real_scrabble_sessions_and_cannot_be_recreated_by_retry() {
         use game_server::{
@@ -759,7 +808,7 @@ mod tests {
                 ("SCRABBLE_STATE_DIR".into(), directory.path().to_str().unwrap().into()),
             ])).unwrap();
             let host = LiveMatchHost::new(MatchHost::new(1).unwrap());
-            let games = Games::new(host.clone(), MatchFactory::new(&config).unwrap(), config.route_prefix.clone(), 1200);
+            let games = Arc::new(Games::new(host.clone(), MatchFactory::new(&config).unwrap(), config.route_prefix.clone(), 1200));
             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let port = socket.local_addr().unwrap().port();
             drop(socket);
@@ -817,7 +866,7 @@ mod tests {
                 ("SCRABBLE_STATE_DIR".into(), directory.path().to_str().unwrap().into()),
             ])).unwrap();
             let host = LiveMatchHost::new(MatchHost::new(2).unwrap());
-            let games = Games::new(host.clone(), MatchFactory::new(&config).unwrap(), config.route_prefix.clone(), 1200);
+            let games = Arc::new(Games::new(host.clone(), MatchFactory::new(&config).unwrap(), config.route_prefix.clone(), 1200));
             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let port = socket.local_addr().unwrap().port();
             drop(socket);
@@ -950,6 +999,72 @@ mod tests {
         assert_eq!(host.statuses().await[0].id, first_id);
         assert_eq!(games.lookup(&first_id, now).await.unwrap(), first);
         assert_eq!(games.check_join(&first_id, now).await.unwrap(), first);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_cannot_part_a_configured_match_from_its_configuration() {
+        use std::{future::Future, task::Poll};
+        let Serving { games, host, .. } = &serving(2).await;
+        let now = unix_seconds().unwrap();
+        let defaults = &games.hex_profiles()["defaults"];
+        let request: CreateConfiguredGame = serde_json::from_value(serde_json::json!({
+            "version": 3,
+            "requestId": "0a".repeat(16),
+            "requestedAt": now,
+            "selection": defaults["selection"],
+            "rules": defaults["rules"],
+        }))
+        .unwrap();
+        let id = games
+            .factory
+            .configured_id(&request.request_id, now)
+            .unwrap();
+        let kept = || games.factory.initialized(&id).unwrap().is_some();
+        let hosted = || async { host.statuses().await.iter().any(|status| status.id == id) };
+
+        // The API drops a request at its timeout and when the client disconnects. Here that
+        // happens once the configuration is stored, before the match is placed.
+        {
+            let mut creation = Box::pin(games.create_configured(&request, now));
+            while !kept() {
+                let poll =
+                    std::future::poll_fn(|context| Poll::Ready(creation.as_mut().poll(context)))
+                        .await;
+                assert!(
+                    poll.is_pending(),
+                    "creation ended before its request dropped"
+                );
+                tokio::task::yield_now().await;
+            }
+        }
+        // Retirement shares the creation lock, so this answer follows the end of the creation.
+        assert_eq!(
+            games.retire(&id, now).await,
+            Err(GameOperationError::NotRetirable),
+            "the creation placed its match without its request"
+        );
+        assert!(hosted().await && kept());
+
+        // `DELETE` dropped while the host retires the match.
+        let expires_at = now + MATCH_LIFETIME_SECONDS;
+        {
+            let mut retirement = Box::pin(games.retire(&id, expires_at));
+            let poll =
+                std::future::poll_fn(|context| Poll::Ready(retirement.as_mut().poll(context)))
+                    .await;
+            assert!(
+                poll.is_pending(),
+                "retirement ended before its request dropped"
+            );
+        }
+        assert_eq!(
+            games.retire(&id, expires_at).await,
+            Err(GameOperationError::UnknownMatch)
+        );
+        assert!(
+            !hosted().await && !kept(),
+            "the retired match left its configuration behind"
+        );
     }
 
     #[test]

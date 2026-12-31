@@ -13,7 +13,7 @@ pub(super) fn join_response(
     }
 }
 /// Match and catalog routes; the origin was already accepted by the dispatcher.
-pub(super) async fn route(request: &Request, games: &Games) -> Response {
+pub(super) async fn route(request: &Request, games: &Arc<Games>) -> Response {
     #[derive(Clone, Copy, PartialEq)]
     enum Resource {
         Match,
