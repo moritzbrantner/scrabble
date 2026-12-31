@@ -25,7 +25,8 @@ The action follows the canonical player invitation, retaining only public
 routing context. It reuses the name form, authenticated identity and player
 reconnect capsule; query names or player IDs never select a seat. The separate
 board capsule remains in the tab. A player route holding that match's board
-capability offers **Return to board**; browser history and refresh recover the
+capability shows a **Board / My tiles** switch at the top of both views, in every
+phase; browser history and refresh recover the
 appropriate role independently. Returning to the controller resumes its own
 player, including after play starts. The invite link, clipboard and QR remain
 available for other devices.

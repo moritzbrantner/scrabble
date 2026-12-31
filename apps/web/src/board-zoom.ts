@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 const DEFAULT_CELL_PX = 36;
 const MAX_CELL_PX = 72;
@@ -12,6 +12,11 @@ const middle = ([a, b]: readonly [Touch, Touch]): Point => ({
 const spread = ([a, b]: readonly [Touch, Touch]) =>
   Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
+const middleOf = (element: Element): Point => {
+  const bounds = element.getBoundingClientRect();
+  return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+};
+
 /**
  * Two-finger, trackpad (Ctrl + wheel) and keyboard zoom for the scrollable placement board.
  * The size lives in the region's `--cell` property, so zooming never renders React.
@@ -19,8 +24,25 @@ const spread = ([a, b]: readonly [Touch, Touch]) =>
  */
 export function useBoardZoom(
   board: RefObject<HTMLElement | null>,
-  { size, hex, onPinch }: { size: number; hex: boolean; onPinch: RefObject<() => void> },
+  {
+    size,
+    hex,
+    onPinch,
+    onWhole,
+  }: {
+    size: number;
+    hex: boolean;
+    onPinch: RefObject<() => void>;
+    /** Reports only changes between the whole board and a closer view, not every zoom step. */
+    onWhole?: ((whole: boolean) => void) | undefined;
+  },
 ) {
+  const whole = useRef(false);
+  const closeUp = useRef<{ cell: number; anchor: Point }>(undefined);
+  const reportWhole = useRef(onWhole);
+  useEffect(() => {
+    reportWhole.current = onWhole;
+  }, [onWhole]);
   const cell = useCallback(
     () =>
       Number.parseFloat(board.current?.style.getPropertyValue("--cell") ?? "") || DEFAULT_CELL_PX,
@@ -39,6 +61,25 @@ export function useBoardZoom(
     },
     [board],
   );
+  /** The square size at which the whole board fits, within the readable limits. */
+  const smallestCell = useCallback(
+    (region: HTMLElement) => {
+      const gaps = hex ? 0 : size - 1;
+      const rows = hex ? ((size * 0.75 + 0.25) * 51) / 44 : size;
+      const fitting = Math.min(
+        (region.clientWidth - gaps) / size,
+        (region.clientHeight - gaps) / rows,
+      );
+      return Math.max(MIN_CELL_PX, Math.min(fitting, DEFAULT_CELL_PX));
+    },
+    [size, hex],
+  );
+  const observeWhole = useCallback((next: boolean) => {
+    if (whole.current !== next) {
+      whole.current = next;
+      reportWhole.current?.(next);
+    }
+  }, []);
   /** Resizes the squares and scrolls so that `anchor` on the board lies under `point`. */
   const resize = useCallback(
     (requested: number, anchor: Point, point: Point) => {
@@ -47,21 +88,35 @@ export function useBoardZoom(
       if (region === null || grid === null || grid === undefined) {
         return;
       }
-      const gaps = hex ? 0 : size - 1;
-      const rows = hex ? ((size * 0.75 + 0.25) * 51) / 44 : size;
-      const whole = Math.min(
-        (region.clientWidth - gaps) / size,
-        (region.clientHeight - gaps) / rows,
-      );
-      const smallest = Math.max(MIN_CELL_PX, Math.min(whole, DEFAULT_CELL_PX));
+      const smallest = smallestCell(region);
       const next = Math.max(smallest, Math.min(requested, MAX_CELL_PX));
       region.style.setProperty("--cell", `${next}px`);
+      observeWhole(next <= smallest);
       const bounds = grid.getBoundingClientRect();
       region.scrollLeft += bounds.left + anchor.x * bounds.width - point.x;
       region.scrollTop += bounds.top + anchor.y * bounds.height - point.y;
     },
-    [board, size, hex],
+    [board, smallestCell, observeWhole],
   );
+  // The whole board stays whole when the phone turns or feedback takes some of its height.
+  useEffect(() => {
+    const region = board.current;
+    if (region === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (region.clientHeight === 0) {
+        return; // covered
+      }
+      if (whole.current) {
+        resize(0, { x: 0.5, y: 0.5 }, middleOf(region));
+      } else {
+        observeWhole(cell() <= smallestCell(region));
+      }
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [board, cell, resize, smallestCell, observeWhole]);
   useEffect(() => {
     const region = board.current;
     if (region === null) {
@@ -124,12 +179,38 @@ export function useBoardZoom(
     };
   }, [board, onPinch, cell, locate, resize]);
   /** Zooms around the centre of `target`, such as the focused square. */
-  return useCallback(
+  const zoom = useCallback(
     (factor: number, target: Element) => {
-      const bounds = target.getBoundingClientRect();
-      const point = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+      const point = middleOf(target);
       resize(cell() * factor, locate(point), point);
     },
     [cell, locate, resize],
   );
+  /** Shows the whole board, or returns to the close view: at `focus` if given, else as it was. */
+  const toggleWhole = useCallback(
+    (focus: Element | null) => {
+      const region = board.current;
+      if (region === null) {
+        return;
+      }
+      const point = middleOf(region);
+      if (!whole.current) {
+        closeUp.current = { cell: cell(), anchor: locate(point) };
+        resize(0, { x: 0.5, y: 0.5 }, point);
+        return;
+      }
+      const smallest = smallestCell(region);
+      const saved = closeUp.current;
+      resize(
+        // A small board can fit at its usual size; a closer view must still be closer.
+        saved !== undefined && saved.cell > smallest
+          ? saved.cell
+          : Math.max(DEFAULT_CELL_PX, smallest * 1.3),
+        focus === null ? (saved?.anchor ?? { x: 0.5, y: 0.5 }) : locate(middleOf(focus)),
+        point,
+      );
+    },
+    [board, cell, locate, resize, smallestCell],
+  );
+  return { zoom, toggleWhole };
 }

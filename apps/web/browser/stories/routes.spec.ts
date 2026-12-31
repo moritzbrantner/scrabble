@@ -94,7 +94,9 @@ const checks: Record<string, (page: Page) => Promise<void>> = {
   },
   joined: async (page) => {
     await expect(heading(page, "Ada")).toBeVisible();
-    await expect(page.getByText("Waiting for the host to start.", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("You host this match. Start it from the board.", { exact: true }),
+    ).toBeVisible();
   },
   preview: async (page) => {
     await expect(previewBoard(page)).toBeVisible();

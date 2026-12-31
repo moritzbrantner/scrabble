@@ -61,6 +61,7 @@ export function MoveEditor({
   persistKey,
   onTurnAction,
   onPreview,
+  wholeBoard,
   turnRejection,
 }: {
   snapshot: PlayerSnapshot;
@@ -74,6 +75,8 @@ export function MoveEditor({
     command: Extract<CommandEnvelope["command"], { kind: "commit" | "pass" | "exchange" }>,
   ) => Promise<void>;
   onPreview?: (placements: MoveDraft["placements"]) => Promise<void>;
+  /** Lets the screen around the editor offer the whole-board view. */
+  wholeBoard?: { toggle: RefObject<() => void>; onChange: (whole: boolean) => void };
   turnRejection?: TurnRejection;
 }) {
   const { t } = useCopy();
@@ -146,11 +149,23 @@ export function MoveEditor({
   }, [turnRejection, stale, state.pending, current, snapshot.public]);
   const board = useRef<HTMLDivElement>(null);
   const abandonDrag = useRef(() => {});
-  const zoom = useBoardZoom(board, {
+  const { zoom, toggleWhole } = useBoardZoom(board, {
     size: rules.board_size,
     hex: rules.board_shape === "hexagon",
     onPinch: abandonDrag,
+    onWhole: wholeBoard?.onChange,
   });
+  useEffect(() => {
+    if (wholeBoard === undefined) {
+      return;
+    }
+    const { toggle } = wholeBoard;
+    // Coming closer again shows the tiles just placed, if there are any.
+    toggle.current = () => toggleWhole(board.current?.querySelector(".tentative-square") ?? null);
+    return () => {
+      toggle.current = () => {};
+    };
+  }, [wholeBoard, toggleWhole]);
   const editor = useRef<HTMLElement>(null);
   useEffect(() => {
     if (exchanging) {

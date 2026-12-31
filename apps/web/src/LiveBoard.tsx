@@ -20,6 +20,7 @@ import { type PublicSnapshot, type Ruleset } from "./public-state";
 import { type ClockObservation } from "./MatchClocks";
 import { SameTabJoin } from "./SameTabJoin";
 import { SharedBoard } from "./SharedBoard";
+import { savedSeat, TableNav } from "./TableNav";
 import { BrowserMatch, matchUrl, type ConnectionState } from "./transport/browser-match";
 import {
   forgetBoardClaim,
@@ -254,6 +255,9 @@ export function LiveBoard({
     await current.reconnect();
   }
   const host = snapshot?.host === undefined ? snapshot?.players[0]?.id : snapshot.host.id;
+  // Read on every render: returning through the browser history restores this page as it was
+  // before its tab took a seat.
+  const seat = savedSeat(endpoint, matchId);
   const canStart =
     state.kind === "connected" &&
     snapshot?.phase.kind === "lobby" &&
@@ -287,16 +291,24 @@ export function LiveBoard({
   return (
     <>
       <header className="board-toolbar">
-        <ConnectionStatus state={state} {...(failure === undefined ? {} : { failure })} />
-        {api !== undefined && (snapshot === undefined || snapshot.phase.kind === "lobby") && (
-          <SameTabJoin
-            key={`${matchId}:${snapshot?.players.length ?? 0}`}
-            endpoint={endpoint}
-            api={api}
+        {seat !== undefined && (
+          <TableNav
             matchId={matchId}
+            view="board"
+            yourTurn={snapshot?.phase.kind === "playing" && snapshot.phase.active_player === seat}
           />
         )}
-        {snapshot?.phase.kind === "lobby" && <PlayerInvite key={matchId} matchId={matchId} />}
+        <ConnectionStatus state={state} {...(failure === undefined ? {} : { failure })} />
+        {seat === undefined &&
+          api !== undefined &&
+          (snapshot === undefined || snapshot.phase.kind === "lobby") && (
+            <SameTabJoin
+              key={`${matchId}:${snapshot?.players.length ?? 0}`}
+              endpoint={endpoint}
+              api={api}
+              matchId={matchId}
+            />
+          )}
         {client.current !== undefined &&
           (state.kind === "disconnected" ||
             state.kind === "failed" ||
@@ -306,6 +318,13 @@ export function LiveBoard({
         {failure !== undefined && snapshot === undefined && <NewGameLink />}
         {snapshot?.phase.kind === "lobby" && (
           <section aria-label={t("lobby.title")}>
+            {snapshot.players.length > 0 && (
+              <p>
+                {t("lobby.joined", {
+                  names: snapshot.players.map((player) => player.display_name).join(", "),
+                })}
+              </p>
+            )}
             <Button
               disabled={!canStart || start.kind === "pending"}
               onClick={() => void startGame()}
@@ -321,6 +340,7 @@ export function LiveBoard({
             {start.kind === "failed" && <p role="alert">{t(start.message)}</p>}
           </section>
         )}
+        {snapshot?.phase.kind === "lobby" && <PlayerInvite key={matchId} matchId={matchId} />}
         {snapshot?.phase.kind === "finished" &&
           separateBoard &&
           (canRematch ? (

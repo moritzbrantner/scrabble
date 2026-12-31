@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
 import { fixtureQuery } from "./game-fixture";
 import { storyTests } from "./stories/story-test";
@@ -46,7 +47,7 @@ storyTests("SAME-TAB-1", {
       await page.goForward();
     },
     RETURN_TO_BOARD: async ({ page }) => {
-      await page.getByRole("link", { name: "Return to board", exact: true }).click();
+      await page.getByRole("link", { name: "Board", exact: true }).click();
     },
     START: async ({ page, context, invite, playerId }) => {
       const other = await context.newPage();
@@ -61,8 +62,8 @@ storyTests("SAME-TAB-1", {
         other.getByRole("region", { name: "Your tiles", exact: true }).getByRole("listitem"),
       ).toHaveCount(7);
     },
-    RESUME_PLAYER: async ({ page, invite }) => {
-      await page.goto(invite);
+    RESUME_PLAYER: async ({ page }) => {
+      await page.getByRole("link", { name: /^My tiles/ }).click();
     },
   },
   states: {
@@ -148,7 +149,9 @@ test("public board link joins on touch without borrowing board ownership or a na
     expect(await guest.getByTestId("player-identity").textContent()).not.toBe(
       await table.ada.getByTestId("player-identity").textContent(),
     );
-    await expect(guest.getByRole("link", { name: "Return to board", exact: true })).toHaveCount(0);
+    await expect(guest.getByRole("navigation", { name: "Match views", exact: true })).toHaveCount(
+      0,
+    );
     await expect(roster(page)).toHaveCount(2);
     expect(context.pages()).toHaveLength(1);
     expect(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -201,4 +204,94 @@ test("same-tab entry handles a transport failure before offering retry", async (
   await page.unroute("**/games/*/join");
   await page.getByRole("button", { name: "Retry join", exact: true }).click();
   await expect(page.getByRole("link", { name: "Join as player", exact: true })).toBeVisible();
+});
+
+test("one phone hosts and plays: it starts the match, switches views and sees the whole board", async ({
+  browser,
+}) => {
+  const viewport = { width: 390, height: 844 };
+  const host = await browser.newContext({ viewport, isMobile: true, hasTouch: true });
+  const guest = await browser.newContext({ viewport });
+  try {
+    const page = await host.newPage();
+    const nav = page.getByRole("navigation", { name: "Match views", exact: true });
+    await page.goto(`./?${fixtureQuery()}`);
+    await page.getByRole("button", { name: "Create game", exact: true }).tap();
+    const invite = await readInvite(page);
+    await expect(nav).toHaveCount(0);
+    await page.getByRole("link", { name: "Join as player", exact: true }).tap();
+    await page.getByLabel("Player name", { exact: true }).fill("Ada");
+    await page.getByRole("button", { name: "Join game", exact: true }).tap();
+    await expect(
+      page.getByText("You host this match. Start it from the board.", { exact: true }),
+    ).toBeVisible();
+    await expect(nav.getByText("My tiles", { exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    const lin = await guest.newPage();
+    await lin.goto(invite);
+    await lin.getByLabel("Player name", { exact: true }).fill("Lin");
+    await lin.getByRole("button", { name: "Join game", exact: true }).click();
+    await expect(lin.getByText("Waiting for the host to start.", { exact: true })).toBeVisible();
+
+    await nav.getByRole("link", { name: "Board", exact: true }).tap();
+    await expect(page.getByText("Joined: Ada, Lin", { exact: true })).toBeInViewport();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    const start = page.getByRole("button", { name: "Start game", exact: true });
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await start.tap();
+    // The first seat opens the match, so the way back says whose turn it is.
+    await nav.getByRole("link", { name: "My tiles · your turn", exact: true }).tap();
+    await expect(page.getByText("It is your turn.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pass turn", exact: true })).toBeEnabled();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await expect(lin.getByRole("navigation", { name: "Match views", exact: true })).toHaveCount(0);
+
+    // Any player can see the whole board on their own screen and come back to the close view.
+    const editor = page.getByRole("region", { name: "Move editor", exact: true });
+    const board = editor.getByRole("region", { name: "Placement board", exact: true });
+    const corners = [0, 224].map((index) => editor.locator(`[data-square-index="${index}"]`));
+    const whole = page.getByRole("button", { name: "Show whole board", exact: true });
+    const width = async () => (await corners[0]!.boundingBox())!.width;
+    const close = await width();
+    const cornersInside = async () => {
+      const region = (await board.boundingBox())!;
+      const boxes = await Promise.all(corners.map((corner) => corner.boundingBox()));
+      return boxes.every(
+        (box) =>
+          box !== null &&
+          box.x >= region.x &&
+          box.y >= region.y &&
+          box.x + box.width <= region.x + region.width &&
+          box.y + box.height <= region.y + region.height,
+      );
+    };
+    await expect(whole).toHaveAttribute("aria-pressed", "false");
+    expect(await cornersInside()).toBe(false);
+    await whole.tap();
+    await expect(whole).toHaveAttribute("aria-pressed", "true");
+    expect(await cornersInside()).toBe(true);
+    // Turning the phone keeps the whole board in view.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(cornersInside).toBe(true);
+    await expect(whole).toHaveAttribute("aria-pressed", "true");
+    // The switch and the last action still fit beside it.
+    await expect(nav).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Commit move", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await page.setViewportSize(viewport);
+    await expect.poll(cornersInside).toBe(true);
+    await whole.tap();
+    await expect(whole).toHaveAttribute("aria-pressed", "false");
+    expect(await width()).toBeCloseTo(close, 0);
+    await expect(page.getByRole("button", { name: "Commit move", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+  } finally {
+    await host.close();
+    await guest.close();
+  }
 });

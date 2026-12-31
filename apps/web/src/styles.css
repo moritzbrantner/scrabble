@@ -158,6 +158,59 @@ body {
   padding-inline: 1rem;
 }
 
+/* One switch, in the same place on the board and on the player's own screen. */
+.table-nav {
+  display: flex;
+  max-width: 28rem;
+  margin: 0.5rem auto 0;
+  padding-inline: 0.5rem;
+}
+.table-nav > *,
+.board-join {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 0.5rem);
+  background: var(--background);
+}
+.table-nav > * {
+  flex: 1;
+  gap: 0.25rem;
+}
+.table-nav > :first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.table-nav > :last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 0;
+}
+.table-nav > [aria-current] {
+  background: var(--accent);
+  font-weight: 600;
+}
+.table-nav a:focus-visible,
+.board-join:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
+}
+.board-toolbar {
+  max-width: 70rem;
+  margin: auto;
+}
+.board-toolbar > :not(.table-nav, .player-invite) {
+  width: fit-content;
+  margin: 0.5rem auto 0;
+  text-align: center;
+}
+.board-toolbar section > * + * {
+  margin-top: 0.5rem;
+}
+
 .player-invite {
   display: flex;
   align-items: center;
@@ -481,6 +534,9 @@ body {
   --page-chrome: 68px; /* preferences bar and page padding */
   min-height: min(100svh - var(--page-chrome), 58rem);
 }
+.table-nav + .player-phone .phone-play {
+  --page-chrome: 120px; /* and the switch to the board */
+}
 .phone-play,
 #private-play:not([hidden]),
 .move-editor {
@@ -684,6 +740,15 @@ body {
   }
   .phone-play:has(.move-editor) {
     --board-top: 52px; /* below the floating preferences */
+  }
+  /* The switch to the board shares the row of the floating preferences. */
+  .table-nav:has(+ .player-phone) {
+    width: 45%;
+    margin-inline: 0;
+  }
+  .table-nav + .player-phone .phone-play {
+    --board-top: 0px;
+    --page-chrome: 68px;
   }
 }
 .preference-field select {
