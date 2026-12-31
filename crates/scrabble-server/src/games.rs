@@ -194,11 +194,12 @@ pub struct Games {
     reconnect_grace_ticks: u64,
     creation: Mutex<()>,
     /// Finished match -> its rematch. Kept beside placement, outside both simulations, their
-    /// replay and recovery evidence; removed when the finished match retires.
+    /// replay and recovery evidence; removed when either of the two retires.
     rematches: Mutex<HashMap<String, JoinInformation>>,
     /// Sweeper observations per created game; in memory, so a restart starts a fresh window.
     activity: Mutex<HashMap<String, Activity>>,
     /// Games retired for inactivity -> their original expiry, so returning players learn why.
+    /// An entry ends at that expiry, or when its own creation request places the ID again.
     inactive: Mutex<HashMap<String, u64>>,
 }
 impl Games {
@@ -406,6 +407,9 @@ impl Games {
                 )
                 .await
                 .map_err(|failure| GameOperationError::from(failure.into_parts().0))?;
+            // The ID derives from the request, so a retry inside its window can place a game
+            // again that was evicted meanwhile (#289). It runs; lookups must not call it inactive.
+            self.inactive.lock().await.remove(id.as_str());
         }
         Ok(JoinInformation {
             version: 1,
@@ -625,7 +629,12 @@ impl Games {
     /// Callers hold the creation lock. Recovery state goes with the runtime.
     async fn retire_locked(&self, id: &MatchId, inactive: bool) -> Result<(), GameOperationError> {
         self.host.retire(id).await?;
-        self.rematches.lock().await.remove(id.as_str());
+        // Both directions: a rematch evicted before its finished match must not stay that
+        // match's rematch (#289).
+        self.rematches
+            .lock()
+            .await
+            .retain(|finished, rematch| finished != id.as_str() && rematch.match_id != id.as_str());
         self.activity.lock().await.remove(id.as_str());
         if inactive && let Some(created_at) = creation_time(id) {
             self.inactive.lock().await.insert(
@@ -729,6 +738,7 @@ struct Observation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     #[tokio::test]
     async fn lifetime_retirement_fences_real_scrabble_sessions_and_cannot_be_recreated_by_retry() {
         use game_server::{
@@ -843,6 +853,103 @@ mod tests {
             shutdown.send(()).await.unwrap();
             tasks.join_next().await.unwrap().unwrap().unwrap();
         }).await.expect("inactivity retirement must finish against the live runtime");
+    }
+
+    /// A serving live host and its `Games` on a private state directory.
+    struct Serving {
+        games: Arc<Games>,
+        host: LiveMatchHost<ScrabbleSimulation>,
+        _tasks: tokio::task::JoinSet<Result<(), game_server::MatchHostServerError>>,
+        _shutdown: tokio::sync::mpsc::Sender<()>,
+        _directory: tempfile::TempDir,
+    }
+    async fn serving(max_matches: usize) -> Serving {
+        use game_server::{MatchHost, MatchHostServer, MatchHostWebTransportConfig};
+        use std::{collections::BTreeMap, time::Duration};
+        use wtransport::Identity;
+        let directory = tempfile::tempdir().unwrap();
+        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
+        let cert = directory.path().join("cert.pem");
+        let key = directory.path().join("key.pem");
+        identity
+            .certificate_chain()
+            .store_pemfile(&cert)
+            .await
+            .unwrap();
+        identity
+            .private_key()
+            .store_secret_pemfile(&key)
+            .await
+            .unwrap();
+        let config = crate::config::ServerConfig::from_values(&BTreeMap::from([
+            ("SCRABBLE_MATCH_IDS".into(), String::new()),
+            (
+                "SCRABBLE_STATE_DIR".into(),
+                directory.path().to_str().unwrap().into(),
+            ),
+        ]))
+        .unwrap();
+        let host = LiveMatchHost::new(MatchHost::new(max_matches).unwrap());
+        let games = Arc::new(Games::new(
+            host.clone(),
+            MatchFactory::new(&config).unwrap(),
+            config.route_prefix.clone(),
+            1200,
+        ));
+        let (shutdown, receiver) = tokio::sync::mpsc::channel(1);
+        let mut tasks = tokio::task::JoinSet::new();
+        let server = MatchHostServer::new(
+            host.clone(),
+            MatchHostWebTransportConfig {
+                port: 0,
+                bind_ip: None,
+                certificate_pem: cert,
+                private_key_pem: key,
+                route_prefix: config.route_prefix,
+                allowed_origins: None,
+                drain_grace: Duration::ZERO,
+            },
+        )
+        .shutdown(receiver);
+        tasks.spawn(async move { server.serve().await });
+        while !host.is_serving() {
+            tokio::select! {
+                result = tasks.join_next() => panic!("server exited before readiness: {result:?}"),
+                _ = tokio::task::yield_now() => {}
+            }
+        }
+        Serving {
+            games,
+            host,
+            _tasks: tasks,
+            _shutdown: shutdown,
+            _directory: directory,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_evicted_game_recreated_by_its_own_request_is_not_reported_inactive() {
+        let Serving { games, host, .. } = &serving(1).await;
+        let now = unix_seconds().unwrap();
+        let create = |byte: &str| CreateGame {
+            version: 2,
+            request_id: byte.repeat(16),
+            requested_at: now,
+        };
+        let first = games.create(&create("01"), now).await.unwrap();
+        let first_id = MatchId::new(&first.match_id).unwrap();
+        // At the cap of one, the next game evicts the first, which nobody is connected to.
+        games.create(&create("02"), now).await.unwrap();
+        assert_eq!(
+            games.lookup(&first_id, now).await,
+            Err(GameOperationError::InactiveMatch)
+        );
+        // A creation ID derives from its request, so repeating the request inside its
+        // window places the same ID again.
+        assert_eq!(games.create(&create("01"), now).await.unwrap(), first);
+        assert_eq!(host.statuses().await[0].id, first_id);
+        assert_eq!(games.lookup(&first_id, now).await.unwrap(), first);
+        assert_eq!(games.check_join(&first_id, now).await.unwrap(), first);
     }
 
     #[test]
