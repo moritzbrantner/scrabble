@@ -170,7 +170,7 @@ impl BoardOrigins {
 /// Dispatches one accepted request to its resource.
 async fn route(
     request: Request,
-    games: &Games,
+    games: &Arc<Games>,
     origins: &BoardOrigins,
     accounts: Option<&Arc<Accounts>>,
 ) -> Response {

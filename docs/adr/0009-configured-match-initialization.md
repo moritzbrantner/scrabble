@@ -21,7 +21,9 @@ the existing simulation factory; no second game transition path is introduced.
 The runtime's consumed recovery directory remains separate. Preserve its seed,
 recovery and configured initialization together during deployment. Capacity is
 checked before initialization; unsuccessful placement removes its fresh manifest.
-Retirement removes the match manifest/cache. Immutable word versions remain
+Retirement removes the match manifest/cache. Creation, rematch and retirement each
+run in a task that the request only awaits, so a request dropped at its timeout or by
+a disconnecting client cannot leave a manifest without its match. Immutable word versions remain
 available for retained initialization and are not silently garbage-collected.
 
 The existing version-1 rematch API still creates a new deployment-default

@@ -786,6 +786,53 @@ async fn rematch_respects_capacity_and_drain_without_recording_a_link() {
 }
 
 #[tokio::test]
+async fn a_rematch_evicted_at_capacity_no_longer_blocks_its_finished_match() {
+    let stack = Stack::new(2, Duration::ZERO).await;
+    let now = unix_seconds().unwrap();
+    let board_nonce = "e0".repeat(16);
+    // The board and both phones stay connected to the finished match, so it is never evicted.
+    let finished = board_match(&stack, &board_nonce, now, true).await;
+    let path = format!("/games/{}/rematch", finished.join.match_id);
+    let (status, rematch) = stack
+        .post_json(&path, &rematch_body(&board_nonce, &"e1".repeat(16), now))
+        .await;
+    assert_eq!(status, 200, "{rematch}");
+    assert_eq!(stack.get(&path).await, (200, rematch.clone()));
+    assert_eq!(stack.hosted().await, 2);
+
+    // Nobody reached the rematch lobby, so at the cap of two it makes room for the next game.
+    let other = stack.create_board_match(&"e2".repeat(16), now).await;
+    let rematch_path = format!("/games/{}", rematch["matchId"].as_str().unwrap());
+    assert_eq!(
+        stack.get(&rematch_path).await,
+        (410, serde_json::json!({"error": "inactive-match"}))
+    );
+    assert_eq!(
+        stack.get(&path).await,
+        (404, serde_json::json!({"error": "no-rematch"})),
+        "phones are not sent to a rematch that no longer exists"
+    );
+    assert_eq!(stack.games.rematch_link_count().await, 0);
+
+    // The board's next intent starts a new rematch instead of `rematch-exists`.
+    let (status, second) = stack
+        .post_json(&path, &rematch_body(&board_nonce, &"e3".repeat(16), now))
+        .await;
+    assert_eq!(status, 200, "{second}");
+    assert_ne!(second["matchId"], rematch["matchId"]);
+    assert_ne!(second["matchId"], serde_json::json!(other.match_id));
+    assert_eq!(stack.get(&path).await, (200, second.clone()));
+    assert_eq!(
+        stack
+            .get(&format!("/games/{}", second["matchId"].as_str().unwrap()))
+            .await,
+        (200, second)
+    );
+    assert_eq!(stack.games.rematch_link_count().await, 1);
+    drop(finished);
+}
+
+#[tokio::test]
 async fn a_rematch_intent_reusing_the_finished_match_creation_request_is_rejected() {
     let stack = Stack::new(8, Duration::ZERO).await;
     let now = unix_seconds().unwrap();
