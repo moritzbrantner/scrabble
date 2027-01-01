@@ -1,7 +1,8 @@
-// Production-bundle network evidence for the create page (#239). The state-graph pilot saw
-// two `503 Failed to load resource` lines per create-page load on a dev build; this records
-// every failed response and console error of one create -> join -> start journey against
-// the built Pages client and its isolated native fixture.
+// Production-bundle network evidence for the create page (#239, #279). The state-graph pilot
+// saw two `503 Failed to load resource` lines per create-page load on a dev build: the account
+// check reported "no account service here" as an error. This records every failed response
+// and console error of one create -> join -> start journey against the built Pages client
+// and its isolated native fixture, and expects none.
 import { expect, test, type BrowserContext, type Page } from "./fixtures";
 
 type Failure = { page: string; method: string; path: string; status: number };
@@ -26,18 +27,29 @@ function record(name: string, page: Page, failures: Failure[], consoleErrors: st
   });
 }
 
-test("built create page fails only the unconfigured account check", async ({ page, browser }) => {
+test("built create, join and start journey has no failed request or console error", async ({
+  page,
+  browser,
+}) => {
   const failures: Failure[] = [];
   const consoleErrors: string[] = [];
   record("board", page, failures, consoleErrors);
   const contexts: BrowserContext[] = [];
   try {
+    const accountCheck = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/account/session",
+    );
     // No selectOpening: its fixed creation request id is idempotent, so reusing it here would
     // hand playable-loop.spec.ts this already-started game on the shared Pages fixture.
     await page.goto("./");
     await expect(page.getByRole("button", { name: "Create game", exact: true })).toBeEnabled();
-    // The account check has settled to "off": its section is hidden, not shown as failing.
-    await expect.poll(() => failures.length).toBe(1);
+    // The fixture runs without an account service. The account check says so as a normal
+    // answer (docs/specs/account-linking.md) and the page hides its account section.
+    const answer = await accountCheck;
+    expect(answer.status()).toBe(200);
+    expect(await answer.json()).toEqual({ version: 1, state: "off" });
     await expect(page.getByRole("region", { name: "Moenarch account", exact: true })).toHaveCount(
       0,
     );
@@ -61,16 +73,8 @@ test("built create page fails only the unconfigured account check", async ({ pag
     await page.getByRole("button", { name: "Start game", exact: true }).click();
     await expect(page.getByRole("button", { name: "Start game", exact: true })).toHaveCount(0);
     console.log("SCRABBLE_CREATE_PAGE_EVIDENCE " + JSON.stringify({ failures, consoleErrors }));
-    // The fixture runs without an account service, so the account check gets the documented
-    // `503 accounts-unavailable` (docs/specs/account-linking.md) and the page hides its account
-    // section. That is the only failed request; a dev build shows it twice because StrictMode
-    // runs the effect twice. Phones, invites, joins and start add none.
-    expect(failures).toEqual([
-      { page: "board", method: "POST", path: "/account/session", status: 503 },
-    ]);
-    expect(consoleErrors).toEqual([
-      "board: Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
-    ]);
+    expect(failures).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

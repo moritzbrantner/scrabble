@@ -15,37 +15,25 @@ import {
 import { type CopyKey, type Values } from "./copy";
 import { useCopy } from "./preferences";
 
-type State =
-  | { kind: "checking" }
-  | { kind: "off" }
-  | { kind: "signedOut"; signIn?: string }
-  | { kind: "signedIn"; session: AccountSession }
-  | { kind: "unavailable" };
+/** The check's answer, or `unavailable` when the check itself failed. */
+type Account = { state: "checking" } | { state: "unavailable" } | AccountSession;
 
 /** `onReconnected` runs after device capabilities were added, so libraries reload. */
 export function AccountLink({ api, onReconnected }: { api: string; onReconnected: () => void }) {
   const { t } = useCopy();
-  const [state, setState] = useState<State>({ kind: "checking" });
+  const [account, setAccount] = useState<Account>({ state: "checking" });
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<{ key: CopyKey; values?: Values; alert?: boolean }[]>(
     [],
   );
 
   const check = useCallback(async () => {
-    setState({ kind: "checking" });
+    setAccount({ state: "checking" });
     try {
-      setState({ kind: "signedIn", session: await accountSession(api) });
-    } catch (error) {
-      if (error instanceof AccountError && error.code === "signedOut") {
-        setState(
-          error.signIn ? { kind: "signedOut", signIn: error.signIn } : { kind: "signedOut" },
-        );
-      } else if (error instanceof AccountError && error.code === "unavailable") {
-        // Unconfigured servers answer the same way; offer nothing beyond guest use.
-        setState({ kind: "off" });
-      } else {
-        setState({ kind: "unavailable" });
-      }
+      setAccount(await accountSession(api));
+    } catch {
+      // Accounts being off or signed out are answers; only a failed check lands here.
+      setAccount({ state: "unavailable" });
     }
   }, [api]);
   useEffect(() => {
@@ -59,9 +47,7 @@ export function AccountLink({ api, onReconnected }: { api: string; onReconnected
       await action();
     } catch (error) {
       if (error instanceof AccountError && error.code === "signedOut") {
-        setState(
-          error.signIn ? { kind: "signedOut", signIn: error.signIn } : { kind: "signedOut" },
-        );
+        setAccount({ state: "signedOut", signIn: error.signIn });
       } else {
         setMessages([
           {
@@ -108,20 +94,20 @@ export function AccountLink({ api, onReconnected }: { api: string; onReconnected
       }
     });
 
-  if (state.kind === "off") {
+  if (account.state === "off") {
     return null;
   }
   return (
     <section className="layout-library" aria-label={t("account.region")}>
       <h2>{t("account.region")}</h2>
-      {state.kind === "checking" && <p role="status">{t("account.checking")}</p>}
-      {state.kind === "unavailable" && <p role="alert">{t("account.unavailable")}</p>}
-      {state.kind === "signedOut" && (
+      {account.state === "checking" && <p role="status">{t("account.checking")}</p>}
+      {account.state === "unavailable" && <p role="alert">{t("account.unavailable")}</p>}
+      {account.state === "signedOut" && (
         <>
           <p className="setting-note">{t("account.signedOut")}</p>
-          {state.signIn && (
+          {account.signIn && (
             <p>
-              <a href={state.signIn} target="_blank" rel="noopener">
+              <a href={account.signIn} target="_blank" rel="noopener">
                 {t("account.signIn")}
               </a>
             </p>
@@ -131,9 +117,9 @@ export function AccountLink({ api, onReconnected }: { api: string; onReconnected
           </Button>
         </>
       )}
-      {state.kind === "signedIn" && (
+      {account.state === "signedIn" && (
         <>
-          <p>{t("account.signedIn", { name: state.session.displayName })}</p>
+          <p>{t("account.signedIn", { name: account.displayName })}</p>
           <p className="setting-note">{t("account.linkNote")}</p>
           <Button type="button" disabled={busy} onClick={() => void link()}>
             {t("account.link")}

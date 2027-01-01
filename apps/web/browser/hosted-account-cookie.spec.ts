@@ -63,22 +63,18 @@ async function moenarch(context: BrowserContext, fixtureOrigin: string, sent: (s
       const cookie = (await request.headerValue("cookie")) ?? "";
       const session = /(?:^|;\s*)moenarch_session=([^;]*)/.exec(cookie)?.[1] ?? null;
       sent.push(session);
+      // Every expected outcome of the check is a 200 with a `state` (#279).
       if (origin !== "https://moenarch.com") {
-        await route.fulfill({
-          status: 403,
-          headers: cors,
-          json: { error: "guest-origin" },
-        });
+        await route.fulfill({ headers: cors, json: { version: 1, state: "off" } });
       } else if (session === token) {
         await route.fulfill({
           headers: cors,
-          json: { version: 1, accountId, displayName: "Ada" },
+          json: { version: 1, state: "signedIn", accountId, displayName: "Ada" },
         });
       } else {
         await route.fulfill({
-          status: 401,
           headers: cors,
-          json: { error: "signed-out", signIn: "https://moenarch.com/accounts/" },
+          json: { version: 1, state: "signedOut", signIn: "https://moenarch.com/accounts/" },
         });
       }
       return;
@@ -106,6 +102,28 @@ test("the board on moenarch.com sends the account cookie to its API and shows th
     const account = page.getByRole("region", { name: "Moenarch account" });
     await expect(account.getByText("Signed in as Ada.", { exact: true })).toBeVisible();
     expect(sent).toContain(token);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the board on moenarch.com offers the account page to a signed-out visitor", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext();
+  const sent: (string | null)[] = [];
+  try {
+    await board(context, "https://moenarch.com");
+    await moenarch(context, new URL(baseURL!).origin, sent);
+    const page = await context.newPage();
+    // No visit to the account page: this browser holds no session cookie.
+    await page.goto("https://moenarch.com/scrabble/");
+    const account = page.getByRole("region", { name: "Moenarch account" });
+    await expect(
+      account.getByRole("link", { name: "Sign in or create an account", exact: true }),
+    ).toHaveAttribute("href", "https://moenarch.com/accounts/");
+    expect(sent).toEqual([null]);
   } finally {
     await context.close();
   }

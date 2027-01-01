@@ -38,7 +38,10 @@ pub(super) fn linked_body(linked: Vec<LinkedLibrary>) -> serde_json::Value {
 /// verifies the `moenarch_session` cookie with the shared account service; the browser
 /// never names an account. Scrabble stays the authority for the libraries themselves.
 ///
-/// - `POST /account/session` `{version}` -> `{version,accountId,displayName}`.
+/// - `POST /account/session` `{version}` -> `{version,state,..}`: the account check that
+///   every create-page load sends, so its expected outcomes are answers, not errors
+///   (#279). `state` is `"off"` (no account service, or a guest origin), `"signedOut"`
+///   with `signIn` (the account page), or `"signedIn"` with `accountId` and `displayName`.
 /// - `POST /account/link` `{version,kind,id,ownerCapability}` -> `{version,kind,id,linked}`
 ///   where `linked` is `"new"` or `"existing"` (idempotent for the same account).
 /// - `POST /account/libraries` `{version}` -> `{version,wordLists,tileProfiles,layouts}`,
@@ -46,8 +49,11 @@ pub(super) fn linked_body(linked: Vec<LinkedLibrary>) -> serde_json::Value {
 /// - `POST /account/reconnect` `{version,kind,id}` -> `{version,kind,id,ownerCapability}`:
 ///   a new device capability for a library linked to the signed-in account.
 ///
-/// Errors: 401 `signed-out` with `signIn` (the account page); 403 `account-not-owner`;
-/// 409 `account-link-conflict` (linked to another account); 503 `accounts-unavailable`.
+/// Errors of the three routes that act for an account: 401 `signed-out` with `signIn`
+/// (the account page); 403 `guest-origin` and `account-not-owner`; 409
+/// `account-link-conflict` (linked to another account); 503 `accounts-unavailable`
+/// (service unset or unreachable). The check's only error is that 503, for a session
+/// the configured service could not verify.
 pub(super) async fn account_route(
     request: &Request,
     games: &Games,
@@ -70,15 +76,24 @@ pub(super) async fn account_route(
         ) {
             return Err(Response::error(404, "not-found"));
         }
-        // Cookie-authenticated mutations come only from the board's own origin. Guest
-        // origins pass the preflight above so the board can read this answer and stay
-        // guest-only instead of reporting a failure.
+        let check = request.path == "/account/session";
+        let off = || json_response(200, &serde_json::json!({"version": 1, "state": "off"}));
+        // Cookie-authenticated calls come only from the board's own origin. Guest
+        // origins pass the preflight above so the board can read the check's answer and
+        // stay guest-only; their session cookie is never looked at.
         match caller {
             Caller::Board => {}
             Caller::Direct => return Err(Response::error(403, "origin-rejected")),
+            Caller::Guest if check => return Ok(off()),
             Caller::Guest => return Err(Response::error(403, "guest-origin")),
         }
-        let accounts = accounts.ok_or_else(|| Response::error(503, "accounts-unavailable"))?;
+        let Some(accounts) = accounts else {
+            return if check {
+                Ok(off())
+            } else {
+                Err(Response::error(503, "accounts-unavailable"))
+            };
+        };
         let link = if request.path == "/account/link" {
             Some(parse_body(request, |b: &LinkRequest| b.version)?)
         } else {
@@ -92,11 +107,20 @@ pub(super) async fn account_route(
         if link.is_none() && reconnect.is_none() {
             parse_body(request, |b: &AccountRequest| b.version)?;
         }
+        // Signed out is an answer of the check and a refusal everywhere else.
         let signed_out = || {
-            json_response(
-                401,
-                &serde_json::json!({"error":"signed-out","signIn":accounts.sign_in_url()}),
-            )
+            let sign_in = accounts.sign_in_url();
+            if check {
+                json_response(
+                    200,
+                    &serde_json::json!({"version": 1, "state": "signedOut", "signIn": sign_in}),
+                )
+            } else {
+                json_response(
+                    401,
+                    &serde_json::json!({"error": "signed-out", "signIn": sign_in}),
+                )
+            }
         };
         let token = request.session.clone().ok_or_else(signed_out)?;
         let account = accounts
@@ -202,6 +226,7 @@ pub(super) async fn account_route(
             200,
             &serde_json::json!({
                 "version": 1,
+                "state": "signedIn",
                 "accountId": account.account_id,
                 "displayName": account.display_name,
             }),

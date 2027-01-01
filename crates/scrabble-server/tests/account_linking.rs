@@ -262,13 +262,15 @@ async fn guest_libraries_link_to_one_account_and_reconnect_on_another_device() {
     let root = tempfile::tempdir().unwrap();
     let api = Api::start(root.path(), &accounts).await;
 
-    // Signed out: guest use continues and the account page is offered.
-    let (status, body) = api
-        .post("/account/session", None, json!({"version":1}))
-        .await;
-    assert_eq!(status, 401);
-    assert_eq!(body["error"], "signed-out");
-    assert_eq!(body["signIn"], format!("{accounts}/"));
+    // Signed out is a normal answer of the check (#279): guest use continues and the
+    // account page is offered. An unknown or revoked token answers the same way.
+    let signed_out = json!({"version":1,"state":"signedOut","signIn":format!("{accounts}/")});
+    for session in [None, Some("mns_unknown")] {
+        let (status, body) = api
+            .post("/account/session", session, json!({"version":1}))
+            .await;
+        assert_eq!((status, &body), (200, &signed_out), "{session:?}");
+    }
     let (status, body) = api
         .post(
             "/account/session",
@@ -279,7 +281,7 @@ async fn guest_libraries_link_to_one_account_and_reconnect_on_another_device() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         body,
-        json!({"version":1,"accountId":ADA,"displayName":"Ada"})
+        json!({"version":1,"state":"signedIn","accountId":ADA,"displayName":"Ada"})
     );
 
     let created = create_all(&api).await;
@@ -494,12 +496,28 @@ async fn guest_board_origins_play_as_guests_but_never_reach_account_routes() {
     )
     .await;
     assert!(head.starts_with("HTTP/1.1 204"), "{head}");
-    // ...but a valid session cookie from the guest origin is never honoured.
-    let (head, body) = exchange(
-        api.port,
-        format!("POST /account/session HTTP/1.1\r\nHost: localhost\r\nOrigin: {GUEST}\r\nCookie: moenarch_session=mns_ada\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{{\"version\":1}}"),
-    )
-    .await;
+    // ...but a valid session cookie from the guest origin is never honoured. The check
+    // says accounts are off there, without an error status (#279)...
+    let guest_post = |path: &'static str| {
+        exchange(
+            api.port,
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: {GUEST}\r\nCookie: moenarch_session=mns_ada\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{{\"version\":1}}"
+            ),
+        )
+    };
+    let (head, body) = guest_post("/account/session").await;
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains(&format!("access-control-allow-origin: {GUEST}\r\n"))
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"version":1,"state":"off"})
+    );
+    // ...and the routes that act for an account stay refused.
+    let (head, body) = guest_post("/account/libraries").await;
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");
     assert_eq!(
         serde_json::from_str::<Value>(&body).unwrap()["error"],
@@ -534,13 +552,20 @@ async fn account_routes_need_the_board_origin_and_a_reachable_account_service() 
         format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
     };
     let api = Api::start(root.path(), &unreachable).await;
+    // The one error status of the check: a session that cannot be verified right now.
+    for path in ["/account/session", "/account/libraries"] {
+        let (status, body) = api.post(path, Some("mns_x"), json!({"version":1})).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (503, &json!("accounts-unavailable")),
+            "{path}"
+        );
+    }
+    // Without a cookie there is nothing to verify, so the check still answers.
     let (status, body) = api
-        .post("/account/session", Some("mns_x"), json!({"version":1}))
+        .post("/account/session", None, json!({"version":1}))
         .await;
-    assert_eq!(
-        (status, &body["error"]),
-        (503, &json!("accounts-unavailable"))
-    );
+    assert_eq!((status, &body["state"]), (200, &json!("signedOut")));
     // Guest use never waits on the account service.
     create_all(&api).await;
 
@@ -553,5 +578,39 @@ async fn account_routes_need_the_board_origin_and_a_reachable_account_service() 
     let mut bytes = Vec::new();
     let _ = stream.read_to_end(&mut bytes).await;
     assert!(bytes.starts_with(b"HTTP/1.1 403"));
+    api.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_without_an_account_service_answers_the_check_with_off() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = values(root.path(), "");
+    config.remove("SCRABBLE_ACCOUNTS_URL");
+    let hosted = hosted::start(&config).await;
+    let api = Api {
+        port: hosted.api_port,
+        task: Some(hosted.task),
+        shutdown: hosted.shutdown,
+    };
+    // Accounts being off is a normal outcome of the check, with or without a cookie
+    // (#279): no error status, so a guest's page load logs no failed request.
+    for session in [None, Some("mns_x")] {
+        let (status, body) = api
+            .post("/account/session", session, json!({"version":1}))
+            .await;
+        assert_eq!(
+            (status, &body),
+            (200, &json!({"version":1,"state":"off"})),
+            "{session:?}"
+        );
+    }
+    // The routes that act for an account keep their error status.
+    let (status, body) = api
+        .post("/account/libraries", Some("mns_x"), json!({"version":1}))
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (503, &json!("accounts-unavailable"))
+    );
     api.stop().await;
 }

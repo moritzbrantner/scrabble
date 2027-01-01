@@ -21,11 +21,17 @@ export class AccountError extends Error {
   }
 }
 
-const session = z.object({
-  version: z.literal(1),
-  accountId: z.string(),
-  displayName: z.string(),
-});
+// The account check's expected answers (#279); anything else is a failure.
+const session = z.discriminatedUnion("state", [
+  // No account service, or a guest-only board origin (the GitHub Pages demo, #206).
+  z.object({ state: z.literal("off") }),
+  z.object({
+    state: z.literal("signedOut"),
+    /** The account page. */
+    signIn: z.string().optional().transform(safeSignIn),
+  }),
+  z.object({ state: z.literal("signedIn"), accountId: z.string(), displayName: z.string() }),
+]);
 export type AccountSession = z.infer<typeof session>;
 const linked = z.array(z.object({ id: z.string(), name: z.string() }));
 const libraries = z.object({
@@ -62,8 +68,6 @@ async function request(api: string, path: string, body: unknown): Promise<unknow
   const known: Record<string, AccountError["code"]> = {
     "signed-out": "signedOut",
     "accounts-unavailable": "unavailable",
-    // A guest-only board origin (the GitHub Pages demo, #206) offers no account linking.
-    "guest-origin": "unavailable",
     "account-link-conflict": "conflict",
     "account-not-owner": "notOwner",
   };
@@ -83,6 +87,9 @@ function safeSignIn(value: string | undefined): string | undefined {
   }
 }
 
+/** Asks the game API whose account session this browser carries. It rejects only when
+ * the check itself failed: the account service is unreachable, or the answer is not one
+ * of the three states. */
 export async function accountSession(api: string): Promise<AccountSession> {
   return session.parse(await request(api, "/account/session", {}));
 }
