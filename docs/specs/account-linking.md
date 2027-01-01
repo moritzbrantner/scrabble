@@ -20,8 +20,24 @@ not move data out of Scrabble or change started matches, replays or recipient co
 
 - **Guest use is unchanged.** Without sign-in, or when the account service is not
   configured, every library works with its browser-held owner capability. If the
-  service is unset, the API answers `503 accounts-unavailable` and the page shows
+  service is unset, the account check answers `state: "off"` and the page shows
   no account section.
+- **Account check** (`POST /account/session {version}`). The create page asks on
+  every load who the browser's session belongs to. Each expected outcome is a `200`
+  with a `state` (#279), so a guest's page load has no failed request:
+
+  | `state`     | When                                                                     | Other fields               | The page                  |
+  | ----------- | ------------------------------------------------------------------------ | -------------------------- | ------------------------- |
+  | `off`       | No account service is configured, or the page is on a guest board origin | none                       | shows no account section  |
+  | `signedOut` | No session cookie, or the account service does not accept the token      | `signIn`: the account page | offers the sign-in link   |
+  | `signedIn`  | The account service verified the session                                 | `accountId`, `displayName` | offers link and reconnect |
+
+  Every answer also carries `version: 1`. The only error status of the check is
+  `503 accounts-unavailable`: a service is configured, the browser sent a session
+  cookie, and the service could not be reached to verify it. The page then shows
+  the account section with "unavailable" instead of hiding it. Without a cookie
+  there is nothing to verify, so the check answers `signedOut` even then.
+
 - **Link** (`POST /account/link {version,kind,id,ownerCapability}`). A link needs both
   a verified session and the guest owner capability. The original guest capability
   keeps working afterwards.
@@ -44,9 +60,12 @@ not move data out of Scrabble or change started matches, replays or recipient co
   the account listing. There is no unlink yet.
 
 `kind` is `wordList`, `tileProfile` or `layout`. Every account route is a JSON
-`POST` with `version: 1`. It requires the board's own `Origin` (cookie-carrying
-calls from anywhere else are refused) and answers `401 signed-out` with `signIn`
-(the account page) when there is no valid session.
+`POST` with `version: 1`. A request without an `Origin` is refused
+(`403 origin-rejected`). The routes that act for an account (`link`, `libraries`,
+`reconnect`) require the board's own `Origin` and report every refusal as an error
+status: `403 guest-origin` from a guest board origin, `503 accounts-unavailable`
+when the service is unset or unreachable, and `401 signed-out` with `signIn` (the
+account page) when there is no valid session.
 
 ## Operation
 
@@ -61,24 +80,28 @@ site as the cookie domain (`moenarch.com`). The account-enabled client is theref
 served at `https://moenarch.com/scrabble/` with its API at
 `https://moenarch.com/scrabble-api`, next to the account service at `/accounts/` (#206). The GitHub Pages build is a guest-only
 demo: its origin is listed in `SCRABBLE_GUEST_BOARD_ORIGINS`, which admits the game
-and library routes but answers every account request with `403 guest-origin`. The
-client treats that like a server without accounts and hides the account section.
+and library routes but never honours a session cookie. The account check answers it
+with `state: "off"`, so the demo shows no account section; the other account routes
+answer `403 guest-origin`.
 
 ## Tests
 
 `crates/scrabble-server/tests/account_linking.rs` runs the hosted server against a
 fake account service that implements the verification contract. It covers all three
 kinds, a missing capability, signed out, duplicate link, wrong owner, a second device,
-recovery after restart, deletion and an unreachable service.
+recovery after restart, deletion and an unreachable service. For the account check it
+covers all five answers: off without a service, off for a guest origin, signed out,
+signed in, and `503` for an unreachable service.
 `apps/web/src/account-link.test.ts` covers the browser client.
-`apps/web/browser/create-page-network.spec.ts` (Pages run, #239) records every failed
-request of a create → join → start journey on the production bundle: the only one is the
-`503 accounts-unavailable` account check, once per create-page load (twice on a dev
-build, from StrictMode), and the account section stays hidden.
+`apps/web/browser/create-page-network.spec.ts` (Pages run, #239, #279) records every
+failed request and console error of a create → join → start journey on the production
+bundle and expects none: the account check answers `state: "off"` and the account
+section stays hidden.
 `apps/web/browser/hosted-account-cookie.spec.ts` (Pages run) serves the production
 bundle built from `deploy/client.json` at `https://moenarch.com/scrabble/`. It shows
 that the account page's host-only `Path=/` cookie reaches `/scrabble-api/account/session`
-and the board shows the account. From the GitHub Pages origin, the same cookie stays
-behind and the account section is hidden. Live cross-device acceptance against the
+and the board shows the account, and that a browser without the cookie is offered the
+sign-in link. From the GitHub Pages origin, the same cookie stays behind and the account
+section is hidden. Live cross-device acceptance against the
 deployed account service is **unverified**: wrong owner, duplicate link, and recovery
 with the same `account_id` after passkey loss.

@@ -72,29 +72,51 @@ function own(prefix: string, entry: Record<string, unknown>, id: string) {
   );
 }
 
-test("a signed-out answer carries the account page and the cookie is sent", async () => {
-  answer = () => [401, { error: "signed-out", signIn: "https://moenarch.com/accounts/" }];
-  const error = await accountSession(api).catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(AccountError);
-  expect((error as AccountError).code).toBe("signedOut");
-  expect((error as AccountError).signIn).toBe("https://moenarch.com/accounts/");
+test("the check carries its three expected answers and sends the cookie", async () => {
+  answer = () => [200, { version: 1, state: "off" }];
+  expect(await accountSession(api)).toEqual({ state: "off" });
   expect(calls[0]).toEqual({
     path: "/account/session",
     body: { version: 1 },
     credentials: "include",
   });
-});
-
-test("a guest-only board origin answers like a server without accounts", async () => {
-  answer = () => [403, { error: "guest-origin" }];
-  const error = (await accountSession(api).catch((caught: unknown) => caught)) as AccountError;
-  expect(error.code).toBe("unavailable");
+  answer = () => [
+    200,
+    { version: 1, state: "signedOut", signIn: "https://moenarch.com/accounts/" },
+  ];
+  expect(await accountSession(api)).toEqual({
+    state: "signedOut",
+    signIn: "https://moenarch.com/accounts/",
+  });
+  answer = () => [200, { version: 1, state: "signedIn", accountId: "a-1", displayName: "Ada" }];
+  expect(await accountSession(api)).toEqual({
+    state: "signedIn",
+    accountId: "a-1",
+    displayName: "Ada",
+  });
 });
 
 test("an unsafe sign-in link is not offered", async () => {
-  answer = () => [401, { error: "signed-out", signIn: "javascript:alert(1)" }];
-  const error = (await accountSession(api).catch((caught: unknown) => caught)) as AccountError;
-  expect(error.signIn).toBeUndefined();
+  answer = () => [200, { version: 1, state: "signedOut", signIn: "javascript:alert(1)" }];
+  expect(await accountSession(api)).toEqual({ state: "signedOut", signIn: undefined });
+});
+
+test("an unreachable account service or an unknown answer fails the check", async () => {
+  answer = () => [503, { error: "accounts-unavailable" }];
+  const unreachable = await accountSession(api).catch((caught: unknown) => caught);
+  expect(unreachable).toBeInstanceOf(AccountError);
+  expect((unreachable as AccountError).code).toBe("unavailable");
+  answer = () => [200, { version: 1, state: "later" }];
+  expect(await accountSession(api).catch(() => "rejected")).toBe("rejected");
+});
+
+test("a session that ended before a link answers signed out with the account page", async () => {
+  own("scrabble:word-list-owner:v1:", { wordListId }, wordListId);
+  answer = () => [401, { error: "signed-out", signIn: "https://moenarch.com/accounts/" }];
+  const error = await linkLocalLibraries(api).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(AccountError);
+  expect((error as AccountError).code).toBe("signedOut");
+  expect((error as AccountError).signIn).toBe("https://moenarch.com/accounts/");
 });
 
 test("all three library kinds link; conflicts are counted, not fatal", async () => {
