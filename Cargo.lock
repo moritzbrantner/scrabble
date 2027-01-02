@@ -362,7 +362,7 @@ dependencies = [
  "rustix",
  "tokio",
  "url",
- "wtransport",
+ "wtransport 0.7.2",
 ]
 
 [[package]]
@@ -1222,7 +1222,7 @@ dependencies = [
  "tokio",
  "tower",
  "url",
- "wtransport",
+ "wtransport 0.8.0",
 ]
 
 [[package]]
@@ -1947,7 +1947,31 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "wtransport-proto",
+ "wtransport-proto 0.7.2",
+ "x509-parser",
+]
+
+[[package]]
+name = "wtransport"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "894da5f4a049e5c2c7e567dc0689f00366f0f51e500f140a46efaa5df1f08ca9"
+dependencies = [
+ "bytes",
+ "pem",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "sha2",
+ "socket2",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "wtransport-proto 0.8.0",
  "x509-parser",
 ]
 
@@ -1956,6 +1980,18 @@ name = "wtransport-proto"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aad9059572c7dbd6901ccef37f3b7321678cd708dcf58a64b1921dbeab7bfede"
+dependencies = [
+ "httlib-huffman",
+ "octets",
+ "thiserror",
+ "url",
+]
+
+[[package]]
+name = "wtransport-proto"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bcb47dee931279da96e68a12fb4cdb831b846f7eeaf9bdbc0922b70996ede78a"
 dependencies = [
  "httlib-huffman",
  "octets",
